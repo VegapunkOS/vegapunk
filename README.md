@@ -2,7 +2,7 @@
 
 **An engineering control plane for agentic software development.** Open source, local first, and vendor agnostic.
 
-> **Status: pre-alpha.** Only the foundation exists: a `vegapunk` binary with `--help` and `--version`, plus the engineering rules the rest will be built on. None of the capabilities described below is implemented yet. See the [roadmap](docs/roadmap.md).
+> **Status: pre-alpha.** A `vegapunk` binary can mark a directory as a Vegapunk project and detect its technologies and layout, on top of the engineering rules the rest will be built on. None of the capabilities described below is implemented yet. See the [roadmap](docs/roadmap.md).
 
 ## What Vegapunk is
 
@@ -43,14 +43,34 @@ $ vegapunk --help
 Vegapunk OS
 Engineering control plane for agentic software development
 
-Usage: vegapunk
+Usage: vegapunk [COMMAND]
+
+Commands:
+  init     Make the current directory a Vegapunk project
+  project  Show the project in the current directory and what Vegapunk detects
 
 Options:
   -h, --help     Print help
   -V, --version  Print version
 ```
 
-Exit codes and output behavior are a documented contract: see [docs/cli.md](docs/cli.md).
+In a repository, `vegapunk init` records the project in `.vegapunk/project.toml` and shows what Vegapunk detects. `vegapunk project` shows it again later, and `--json` prints it for tools:
+
+```console
+$ vegapunk init
+Created .vegapunk/project.toml
+
+Project:   vegapunk
+Manifest:  .vegapunk/project.toml (schema 0)
+Layout:    single, detected from Cargo.toml
+
+Components:
+  .   Rust   Cargo.toml
+
+Detection: complete
+```
+
+When the files do not settle whether a repository is one project or a monorepo, `init` writes nothing and prints the exact command that answers the question. See [docs/project.md](docs/project.md) for the manifest and the detection rules, and [docs/cli.md](docs/cli.md) for the commands, exit codes, and output contract.
 
 ## Documentation
 
@@ -60,6 +80,8 @@ Exit codes and output behavior are a documented contract: see [docs/cli.md](docs
 | [Architecture](docs/architecture.md) | What is implemented, what is proposed, and what is planned |
 | [Roadmap](docs/roadmap.md) | Increments, phases, and open research |
 | [Security](docs/security.md) | Threat model, trust boundaries, and rules for future capabilities |
+| [Command line](docs/cli.md) | Commands, options, reports, and exit codes |
+| [Projects](docs/project.md) | The manifest format and the detection rules |
 | [Decisions](docs/adr/README.md) | Architecture decision records |
 | [Specifications](specs/) | One directory per increment: spec, plan, tasks, and review |
 

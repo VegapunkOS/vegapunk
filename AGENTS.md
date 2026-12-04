@@ -19,12 +19,17 @@ Instructions for coding agents working on Vegapunk. This file is an entry point.
 |---|---|
 | `src/main.rs` | Process boundary only. Put no logic here. |
 | `src/cli.rs` | Argument parsing and dispatch |
+| `src/project.rs` | What `vegapunk init` and `vegapunk project` do |
+| `src/manifest.rs`, `src/detect.rs` | The manifest and the detection rules. No I/O. |
+| `src/files.rs` | The only module that touches the filesystem (enforced by `clippy.toml`) |
+| `src/report.rs`, `src/text.rs` | The text and JSON reports, and escaping of untrusted text |
 | `src/error.rs` | `Error` and `Status`, the only place exit codes are defined |
 | `clippy.toml`, `deny.toml` | Lint configuration, forbidden types, and dependency policy |
-| `tests/cli.rs` | Black-box tests of the binary |
+| `tests/cli.rs` | Black-box tests of the binary's arguments and output |
+| `tests/project.rs` | Black-box tests of `init` and `project` in temporary directories |
 | `tests/supply_chain.rs` | Dependency checks that `cargo-deny` does not make |
 | `specs/NNN-slug/` | One increment: `spec.md` (what), `plan.md` (how), `tasks.md`, `review.md` |
-| `docs/` | [Constitution](docs/constitution.md), [architecture](docs/architecture.md), [roadmap](docs/roadmap.md), [security](docs/security.md), [CLI contract](docs/cli.md), [ADRs](docs/adr/README.md) |
+| `docs/` | [Constitution](docs/constitution.md), [architecture](docs/architecture.md), [roadmap](docs/roadmap.md), [security](docs/security.md), [CLI contract](docs/cli.md), [projects and detection](docs/project.md), [ADRs](docs/adr/README.md) |
 
 ## Working rules
 
@@ -33,6 +38,6 @@ Instructions for coding agents working on Vegapunk. This file is an entry point.
 3. **No new dependency without a justification** in the spec's plan or an ADR. The dependency policy (`deny.toml`) is enforced in CI.
 4. **No `unsafe`, and no `unwrap`, `expect`, `panic!`, `unreachable!`, indexing that can panic, or `process::exit` outside tests.** The lints enforce this.
 5. **Hard-to-reverse decisions need an ADR:** public contracts, file formats, protocols, and trust boundaries. See [docs/adr/README.md](docs/adr/README.md).
-6. **Respect the security rules** in [docs/security.md](docs/security.md). Vegapunk does not read files, use the network, or start processes until a specification allows it.
+6. **Respect the security rules** in [docs/security.md](docs/security.md). Vegapunk touches files only through `src/files.rs` and only inside the current directory, and it does not use the network or start processes until a specification allows it.
 7. **Report honestly.** Never claim that unverified or unimplemented work is done. Cite the command and its output as evidence.
 8. **Write everything in English:** code, comments, documentation, and commit messages.

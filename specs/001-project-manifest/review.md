@@ -32,3 +32,25 @@ Reviewer's questions for the maintainer:
 
 - Whether the filesystem boundary covers concurrent changes by other processes. The author answered it as described in finding 1, as a reversible assumption, and reported it to the maintainer.
 - Whether Spec 001 may proceed before Spec 000 closes. The maintainer asked to start Phase 01 on 2026-12-04; Spec 000 still waits on ADR-001 and ADR-002 (its AC-011).
+
+## 2. Documentation audit (AC-014)
+
+Date: 2026-12-04. Performed by the author, not an independent reviewer. Each statement about behavior in the changed documents was traced to a test, to the code, or to a command run by hand.
+
+| Document | Change | Evidence for its behavioral statements |
+|---|---|---|
+| `docs/project.md` (new) | Manifest format, schema 0, compatibility policy; detection: markers, declarations, layout table, limits, names, known gaps | `src/manifest.rs` tests (`man_*`, `prj_05_*`); `det_02_marker_table_matches_docs` compares the marker tables with the code; `src/detect.rs` and `src/files.rs` tests (`det_*`) |
+| `docs/cli.md` | Both commands, check order, undecided-layout message, all-or-nothing creation, reports, JSON keys, escaping, exit codes | `tests/project.rs` (`ini_*`, `prj_*`, `fs_*`, `s001_cli_*`), `tests/cli.rs` (`s001_cli_*`), `src/report.rs` tests (`prj_02_*`, `prj_03_*`, `ini_03_*`), `src/project.rs` tests (`ini_06_*`, `ini_08_*`) |
+| `docs/security.md` | Boundary crossed, its controls, the concurrency assumption, four runtime dependencies | `src/files.rs` tests (`fs_01_*`, `fs_03_*`, `fs_04_*`, `det_01_*`, `det_05_*`); `clippy.toml`; review of `src/files.rs` |
+| `docs/architecture.md` | Modules as implemented; ADR-004 listed; settled decisions removed from the open list | `src/lib.rs` module list; ADR index |
+| `docs/roadmap.md` | Goal 002 scope and status; release pipeline before v0.1; ADR-003 accepted | Spec 001 section 2; maintainer decisions of 2026-12-04 |
+| `docs/adr/README.md` | ADR-004 in the index | The ADR file |
+| `AGENTS.md` | New modules, `tests/project.rs`, and `docs/project.md` in the map; file-access rule | The tree |
+| `README.md` | Status, help transcript, usage example | Transcript regenerated from the release binary; the example matches `prj_01_reports_and_changes_nothing` |
+
+Gaps found and closed during the audit:
+
+- "A directory name that is not valid UTF-8 is a usage error" had no test. Added `ini_02_name_that_is_not_utf8_is_invalid`, which fails when the classification is mutated.
+- "With standard output closed, `init` still creates the manifest" had no test. Checked by hand: `vegapunk init >&-` in an empty directory exited 0 and wrote the manifest. It is a documented known limitation, not a guarantee.
+
+Every relative link and heading anchor in the tracked Markdown files resolves (checked with a short script, not committed).

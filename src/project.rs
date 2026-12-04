@@ -275,6 +275,25 @@ mod tests {
     }
 
     #[test]
+    fn ini_02_name_that_is_not_utf8_is_invalid() {
+        use std::os::unix::ffi::OsStringExt;
+        let dir = tempfile::tempdir().unwrap();
+        let options = InitOptions {
+            name: Some(OsString::from_vec(b"a\xffb".to_vec())),
+            ..InitOptions::default()
+        };
+        let error = init(dir.path(), &options, &mut Vec::new()).unwrap_err();
+        assert!(
+            matches!(
+                &error,
+                Error::InvalidName { shown, problem: NameProblem::NotUtf8 } if shown == "a\u{fffd}b"
+            ),
+            "{error:?}"
+        );
+        assert!(entries(dir.path()).is_empty());
+    }
+
+    #[test]
     fn ini_02_root_directory_has_no_name() {
         let error = init(
             Path::new("/"),

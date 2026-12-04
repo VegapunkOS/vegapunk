@@ -6,14 +6,19 @@ To report a vulnerability, see [SECURITY.md](../SECURITY.md).
 
 ## 1. What Vegapunk can do today
 
-The `vegapunk` binary reads its command-line arguments and writes to standard output and standard error. That is all. It does not:
+The `vegapunk` binary reads its command-line arguments and writes to standard output and standard error. Since [Spec 001](../specs/001-project-manifest/spec.md), it also works with files inside the current directory, and only there:
 
-- read or write files,
+- `vegapunk project` and `vegapunk init` list the names of the entries below the current directory, without following symbolic links, and read at most three files: `.vegapunk/project.toml`, and the root `Cargo.toml` and `package.json`.
+- `vegapunk init` creates the directory `.vegapunk` and the file `.vegapunk/project.toml`, and nothing else.
+
+It does not:
+
+- read or write files outside the current directory,
 - open network connections,
 - start processes,
 - read environment variables or credentials.
 
-Tests check that the binary leaves its working directory unchanged. Clippy rejects the standard library's network sockets, name resolution, and `std::process::Command`, and the dependency policy blocks networking and async-runtime crates. Everything else, such as file access through `std::fs`, is checked by review. The code is small enough to read in full.
+Tests check that commands leave the directory unchanged, except for what `init` creates. Clippy rejects the standard library's network sockets, name resolution, and `std::process::Command`, and the standard library's file access everywhere except `src/files.rs`. The dependency policy blocks networking and async-runtime crates. The lint covers the file-access entry points listed in `clippy.toml`; review covers the rest.
 
 ## 2. Assets
 
@@ -42,11 +47,25 @@ Tests check that the binary leaves its working directory unchanged. Clippy rejec
 | Boundary | Untrusted input crossing it | Status today |
 |---|---|---|
 | User → Vegapunk process | Command-line arguments | Implemented: every argument vector is handled without panicking (property-based tests). Control characters echoed in diagnostics are escaped, so arguments cannot inject terminal escape sequences. |
-| Vegapunk → managed repository | File contents, file names, symbolic links, Git metadata | Not crossed. Vegapunk does not read files yet. |
+| Vegapunk → managed repository | File contents, file names, symbolic links, Git metadata | Crossed by Spec 001, for file names and three files; Git metadata is not read. Controls in [the next section](#the-managed-repository-boundary). |
 | Vegapunk → external agents | Agent output, claimed results, changed files | Not crossed. Agent execution is planned for Phase 04. |
 | Vegapunk → extensions | Extension output, exit codes, resource usage | Not crossed. Extensions are planned under ADR-002. |
 | Vegapunk → network services | Responses from trackers and registries | Not crossed. Networking crates and the standard library's sockets and name resolution are banned. |
 | Vegapunk → its own dependencies | Code from crates.io | Crossed at build time. Controlled by the dependency policy. |
+
+### The managed-repository boundary
+
+Spec 001 meets the filesystem rules of section 5 as follows:
+
+| Rule | Control |
+|---|---|
+| Operate only inside the project's root | Every path is built from the current directory and names returned by listing it. Symbolic links are never followed during detection, and a `.vegapunk` or manifest that is a symbolic link is refused. |
+| Never delete or overwrite user files | `init` refuses to start if anything named `.vegapunk` exists. It creates the manifest in a directory it has just created, and its clean-up removes only the files it created and then the directory with a non-recursive removal. `src/files.rs` never calls `remove_dir_all`, `File::create`, or `std::fs::write`. |
+| Write through a temporary file and an atomic rename | The manifest is written to `.vegapunk/project.toml.tmp`, flushed, renamed, and both directories are flushed. |
+| Limit how much is read | At most 100,000 directory entries and 64 KiB from the manifest or 1 MiB from a root `Cargo.toml` or `package.json`. A limit makes detection incomplete; it never fails a command. |
+| Treat file contents and names as untrusted | Only regular files are opened, checked before opening and again on the open file, so a FIFO cannot block Vegapunk. Control characters in names and contents are escaped in text output, and diagnostics never reproduce lines of a file. Nothing read is executed or passed to another program. |
+
+**Assumption: no concurrent changes.** These controls assume that no other process changes the project directory while a command runs. Vegapunk runs with the user's permissions in the user's repository, so a process that can change the directory in between Vegapunk's checks and its operations can already change the repository directly. Vegapunk still checks file types on the files it opens and never removes recursively, which limits the worst case to the two entries `init` names. Defending against such a process would take anchored, no-follow operations through a dependency such as `rustix`; revisit this if Vegapunk ever runs on directories that other users can write.
 
 ## 5. Rules for future capabilities
 
@@ -86,7 +105,7 @@ These rules bind every specification that crosses a boundary for the first time.
 
 ## 7. Supply chain
 
-- **Few dependencies.** One runtime dependency today (`clap`). Every direct dependency is justified in a plan or an ADR.
+- **Few dependencies.** Four runtime dependencies today: `clap`, `serde`, `toml`, and `serde_json`. Every direct dependency is justified in a plan or an ADR.
 - **Pinned inputs.** `Cargo.lock` is committed, every step that resolves dependencies runs with `--locked`, and the toolchain is pinned in `rust-toolchain.toml`. Bit-for-bit reproducibility of the binary has not been verified.
 - **Dependency policy (`deny.toml`).** It enforces:
   - a license allow-list,
