@@ -91,7 +91,7 @@ These rules bind every specification that crosses a boundary for the first time.
 - **Dependency policy (`deny.toml`).** It enforces:
   - a license allow-list,
   - rejection of crates with known vulnerabilities, unsound crates, unmaintained crates, and yanked versions,
-  - crates.io as the only registry, with no Git sources (a path dependency is first-party code in this repository and is reviewed with the change),
+  - crates.io as the only source: no other registries, no Git dependencies, and no path dependencies (the last checked by `tests/supply_chain.rs`),
   - a ban on networking and async-runtime crates.
 
   Changing a rule needs an ADR.

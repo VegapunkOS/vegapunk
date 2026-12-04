@@ -34,7 +34,7 @@ Vegapunk is a single Rust binary, `vegapunk`, with no commands yet. It parses it
 - **No panics on input:** property-based tests run the binary with arbitrary argument vectors, including invalid UTF-8.
 - **Plain-text output:** clap's color support is disabled, diagnostics are rendered as plain text, and control characters in echoed user input are escaped.
 - **One runtime dependency:** `clap`. Justified in [plan D-02](../specs/000-foundation/plan.md#d-02--argument-parsing-with-clap-builder-api).
-- **Supply-chain policy:** `deny.toml` enforces a license allow-list, rejects known vulnerabilities and unmaintained crates, allows no registry other than crates.io and no Git sources, and bans networking and async-runtime crates. `clippy.toml` forbids the standard library's network sockets, name resolution, and `std::process::Command`.
+- **Supply-chain policy:** `deny.toml` enforces a license allow-list, rejects known vulnerabilities and unmaintained crates, allows only crates.io as a source (path dependencies are rejected by `tests/supply_chain.rs`), and bans networking and async-runtime crates. `clippy.toml` forbids the standard library's network sockets, name resolution, and `std::process::Command`.
 
 ### Quality gates
 

@@ -191,7 +191,7 @@ The write-failure test against `/dev/full` runs on Linux only, because macOS has
 
 - **Licenses:** allow-list of MIT, Apache-2.0, Apache-2.0 WITH LLVM-exception, BSD-2-Clause, BSD-3-Clause, ISC, Unicode-3.0, and Zlib. Any other license requires an ADR.
 - **Advisories:** known vulnerabilities, unsound crates, unmaintained crates anywhere in the graph, and yanked versions fail the gate.
-- **Sources:** no registry other than crates.io and no Git dependencies. `cargo-deny` does not check path dependencies; a path dependency is first-party code in this repository and is reviewed with the change.
+- **Sources:** crates.io only. `cargo-deny` rejects other registries and Git dependencies. It does not check path dependencies, which can point anywhere on disk, so `tests/supply_chain.rs` reads `Cargo.lock` and requires every package except Vegapunk itself to come from crates.io.
 - **Bans:** networking and async-runtime crates are denied: `tokio`, `async-std`, `smol`, `hyper`, `reqwest`, `ureq`, `isahc`, `curl`. Adding one of these crates becomes a deliberate decision. The standard library's own sockets, name resolution, and `std::process` are covered by `clippy.toml` (D-04), and file access through `std::fs` by review. Lifting a ban requires an ADR. Verified once: adding `ureq` to a scratch copy made `cargo deny check bans` fail.
 
 Dependencies introduced by this spec:

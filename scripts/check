@@ -23,16 +23,18 @@ esac
 
 cd "$(dirname "$0")/.."
 
-installed=$(cargo deny --version 2>/dev/null || true)
+if [ "$offline" -eq 1 ]; then
+    CARGO_NET_OFFLINE=true
+    export CARGO_NET_OFFLINE
+fi
+
+if ! installed=$(cargo deny --version 2>/dev/null); then
+    installed=""
+fi
 if [ "$installed" != "cargo-deny $deny_version" ]; then
     echo "error: scripts/check needs cargo-deny $deny_version, found: ${installed:-none}" >&2
     echo "run: cargo install --locked cargo-deny@$deny_version" >&2
     exit 1
-fi
-
-if [ "$offline" -eq 1 ]; then
-    CARGO_NET_OFFLINE=true
-    export CARGO_NET_OFFLINE
 fi
 
 gate() {

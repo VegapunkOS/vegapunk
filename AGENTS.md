@@ -22,6 +22,7 @@ Instructions for coding agents working on Vegapunk. This file is an entry point.
 | `src/error.rs` | `Error` and `Status`, the only place exit codes are defined |
 | `clippy.toml`, `deny.toml` | Lint configuration, forbidden types, and dependency policy |
 | `tests/cli.rs` | Black-box tests of the binary |
+| `tests/supply_chain.rs` | Dependency checks that `cargo-deny` does not make |
 | `specs/NNN-slug/` | One increment: `spec.md` (what), `plan.md` (how), `tasks.md`, `review.md` |
 | `docs/` | [Constitution](docs/constitution.md), [architecture](docs/architecture.md), [roadmap](docs/roadmap.md), [security](docs/security.md), [CLI contract](docs/cli.md), [ADRs](docs/adr/README.md) |
 

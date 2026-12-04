@@ -103,7 +103,7 @@ Every requirement ID (`000-XXX-NN`) appears in the test name or the review evide
 | 000-ENG-02 | The toolchain is pinned in `rust-toolchain.toml`. The minimum supported Rust version is declared in `Cargo.toml` (`rust-version`). The edition is 2024. `Cargo.lock` is committed. |
 | 000-ENG-03 | Unsafe code is forbidden by compiler configuration. `unwrap`, `expect`, `panic!`, `todo!`, `unimplemented!`, and `dbg!` are denied outside tests by lint configuration. |
 | 000-ENG-04 | One local command runs every quality gate: formatting, lints with warnings treated as errors, tests, a release build, and dependency policy checks. Every gate that resolves dependencies uses `--locked`. CI runs the same command on Linux and macOS. |
-| 000-ENG-05 | Every direct dependency has a written justification in the plan or an ADR. Tooling enforces a license allow-list, rejects dependencies with known vulnerabilities or no maintenance, allows no registry other than crates.io and no Git sources, and bans networking and async-runtime crates until an ADR allows them. |
+| 000-ENG-05 | Every direct dependency has a written justification in the plan or an ADR. Tooling enforces a license allow-list, rejects dependencies with known vulnerabilities or no maintenance, allows only crates.io as a source, and bans networking and async-runtime crates until an ADR allows them. |
 | 000-ENG-06 | CI workflows pin third-party actions to full commit SHAs and give the workflow token read-only permissions. |
 
 ### 5.4 Governance documents

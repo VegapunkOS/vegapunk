@@ -13,7 +13,7 @@ Vegapunk has no commands yet. It accepts two options:
 
 Arguments are read from left to right. `-h`/`--help` and `-V`/`--version` take effect as soon as they are read, and any arguments after them are ignored: `vegapunk --help deploy` prints help and exits with 0. Arguments before them are still checked: `vegapunk deploy --help` is a usage error.
 
-A group of short options is read one letter at a time, so `-hx` means `-h -x`: help takes effect at `h`, and the rest of the group is ignored, including anything after `=` (`-h=1`). A letter before `h` is still checked: `vegapunk -xh` is a usage error.
+A group of short options is read one letter at a time, so `-hx` means `-h -x`: help takes effect at `h`, and the rest of the group is ignored, whatever it contains, including anything after `=` (`-h=1`). A letter before `h` is still checked: `vegapunk -xh` is a usage error. A long option is a single token, so `--help=1` is a usage error.
 
 Any other invocation is a usage error:
 
@@ -27,7 +27,7 @@ Any other invocation is a usage error:
 - If the reader closes standard output early, for example `vegapunk --help | head -1`, Vegapunk stops writing and exits with code 0 without printing anything.
 - If writing to standard output fails for any other reason, such as a full disk, Vegapunk prints `error: could not write output: <cause>` to standard error and exits with code 3.
 - **Known limitation:** if standard output is not open for writing, because it is closed (`vegapunk --help >&-`) or opened read-only (`vegapunk --help 1</dev/null`), the output is lost and Vegapunk exits with 0 without a message. The Rust standard library treats a closed standard output as a discarded stream.
-- Newlines and tabs in echoed user input are kept as they are, so an argument that contains newlines can add lines to a diagnostic. No current option takes a value, so every such argument is already a usage error. This will be revisited when the first option that takes a value is added.
+- **Known limitation:** newlines and tabs in echoed user input are not escaped, so an argument that contains a newline can add lines to a diagnostic, for example `vegapunk "$(printf -- '--help=\nerror: forged')"`. Do not rely on this: a later version may escape them. It will be revisited when the first option that takes a value is added.
 
 ## Environment
 

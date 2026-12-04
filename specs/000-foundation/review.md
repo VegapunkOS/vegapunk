@@ -267,6 +267,34 @@ After these fixes, on macOS arm64:
 
 Confirmed: AC-001, AC-002, AC-006, AC-007, AC-008 (for tested inputs), AC-013 (Linux `/dev/full` not run by Codex). Confirmed on macOS only: AC-004, AC-005, AC-009. Refuted: AC-003, by X2. Qualified: AC-010, by X3. Unmet: AC-011. Partial: AC-012.
 
+### 9.4 Verification round on commit `0a5373a`
+
+Codex (same CLI and model, session `01a24128-e0f7-7962-b27e-699acad57dc5`) verified section 9.2 against commit `0a5373a` in a fresh private clone. It reproduced the evidence itself: stand-in binaries, mutations with a fixed `PROPTEST_RNG_SEED`, clippy probes, path-dependency probes, `cargo-mutants`, coverage, and the three reproducible builds.
+
+| Row | Codex verdict | Reason when not resolved |
+|---|---|---|
+| X1 | Partly resolved | The lifecycle is fixed; the ADRs are still `Proposed`. |
+| X2 | Partly resolved | The rule is right, but `docs/cli.md` still said that every argument with a newline is a usage error. |
+| X3 | Partly resolved | A path dependency can point outside the repository, so reviewing the diff cannot establish where it comes from. |
+| X4 | Resolved | |
+| X5 | Partly resolved | The version probe ignored its exit status and ran before offline mode was set. |
+| X6 | Resolved | |
+| X7 | Resolved | |
+| X8 | Resolved | |
+| X9 | Partly resolved | FND-001 was still `Done` with an unaccepted deviation; FND-010 cited no CI run. |
+
+On X2, Codex judged the decision on its merits: keep `-hx` meaning `-h -x`. The cost is that a mistyped flag appended to a group that starts with `h` or `V` still succeeds, which follows from the documented early exit.
+
+New findings, and the implementer's fixes (*not yet re-verified by Codex*):
+
+| # | Codex severity | Finding | Fix | Evidence observed by the implementer |
+|---|---|---|---|---|
+| Y1 | Major | `docs/cli.md` promised that every argument with a newline is a usage error and that newlines are kept, while `-h` followed by a newline exits 0, and X8 called newline echo outside the contract. | The newline and tab echo is now a **known limitation** that scripts must not rely on, with an example. The group rule says the rest of the group is ignored whatever it contains, and that `--help=1` is a usage error. | The documented example prints a forged `error:` line and exits 2. |
+| Y2 | Minor | The `cargo-deny` version probe discarded its exit status and ran before offline mode. | Offline mode is set first, and a failing probe counts as "not installed". | A stand-in that prints `cargo-deny 0.22.3` and exits 2 makes the script exit 1. |
+| Y3 | Minor | Path dependencies can point outside the repository, and `cargo-deny` skips them. | New test `tests/supply_chain.rs` reads `Cargo.lock` and requires every package except Vegapunk itself to come from crates.io. The documents say "crates.io only" again, now with this test as the evidence. | With a path dependency outside the repository, `eng_05_every_dependency_comes_from_crates_io` fails and names the crate; on the real tree it passes. |
+| Y4 | Minor | FND-001 was `Done` although one of its conditions is unmet. | FND-001 is now "Waiting on a maintainer". | Documentation change only |
+| Y5 | Nit | Section 10 split the requirements 13/13 instead of 11/15, and the coverage row did not say that it needed the harness change. | Both corrected. | Documentation change only |
+
 ## 10. Automated evaluations of commit `5a3719e`
 
 *Run by the implementer.*
@@ -275,9 +303,9 @@ Confirmed: AC-001, AC-002, AC-006, AC-007, AC-008 (for tested inputs), AC-013 (L
 |---|---|
 | CI ([run 47338508347](https://github.com/VegapunkOS/vegapunk/actions/runs/47338508347)) | Passed on `ubuntu-latest` and `macos-latest`. Linux ran 25 black-box tests, including `cli_07_failed_write_to_stdout_is_reported_and_exits_3` against `/dev/full`, which had never run before. The install check passed on both. |
 | Mutation testing (`cargo-mutants` 27.1.0) | 23 mutants: 20 caught, 3 unviable, 0 missed. |
-| Coverage (`cargo-llvm-cov` 0.9.3) | 96.41% of lines (161 of 167), 97.44% of regions. Uncovered: the `Ok(_)` branch in `cli.rs`, documented as unreachable, and the `flush` method of a test writer that is never reached. |
+| Coverage (`cargo-llvm-cov` 0.9.3) | Measured on `5a3719e` plus the test-harness change described below, without which the committed tree fails under coverage. 96.41% of lines (161 of 167), 97.44% of regions. Uncovered: the `Ok(_)` branch in `cli.rs`, documented as unreachable, and the `flush` method of a test writer that is never reached. |
 | Reproducible build | Three release builds on the same machine, from the same source path, into different target directories, produced the same SHA-256 (`dc7f447c…`). Reproducibility across machines is not verified. |
-| Traceability | All 26 requirement IDs have evidence: the 13 CLI and ROB requirements through tests named after them, the 13 DOC and ENG requirements through the gates and this review. |
+| Traceability | All 26 requirement IDs have evidence: the 11 CLI and ROB requirements through tests named after them, the 15 DOC and ENG requirements through the gates and this review. |
 
 Measuring coverage exposed a test-harness gap. The black-box tests cleared the whole environment, including `LLVM_PROFILE_FILE`, so the instrumented binary wrote its profile into the working directory. The property test correctly reported that as a side effect. The test helper now keeps that one variable when it is set.
 
