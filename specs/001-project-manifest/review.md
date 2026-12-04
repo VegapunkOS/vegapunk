@@ -261,3 +261,20 @@ The reviewer reran `scripts/check --offline` (199 tests) and coverage (96.47% of
 | 2 | Nit | Section 8 said a type error fails the directory without saying that the budget check comes first. | Fixed in section 8. |
 
 **CI.** Run 47438795390 on commit `420c4a9` passed on `ubuntu-latest` and `macos-latest`, including the smoke step. The Linux-only tests ran for the first time and passed: `fs_02_non_utf8_names_are_shown_lossily_in_byte_order`, `ini_02_non_utf8_directory_name_needs_name`, and `ini_06_full_stdout_leaves_nothing_behind`. With that, AC-013 passes, and every acceptance criterion of spec 001 has its evidence. The fixes recorded in this section run in the CI of the commit that records them.
+
+## 10. Traceability audit after the reviews
+
+Requested by the maintainer on 2026-12-04: everything tested, and every gap named. Every requirement of this spec now has a test whose name starts with its ID. Before this audit, eight had none: their behavior was covered by other tests or by review, but not under their own name.
+
+| Requirement | Test added | What it checks | Shown to fail when |
+|---|---|---|---|
+| 001-CLI-02 | `s001_cli_02_exit_codes_follow_the_contract` | Four usage errors exit 2, four runtime errors exit 3, success exits 0 | `LayoutUndecided` maps to the runtime code |
+| 001-DET-07 | `det_07_detection_runs_nothing_and_writes_nothing` | Executable `setup.py`, `build.gradle`, and `CMakeLists.txt` that would leave a trace, an npm `preinstall` script, and a `Makefile` are never run, and nothing but `.vegapunk` changes | The trace script leaves its file when run by hand; Vegapunk has no code that runs programs |
+| 001-MAN-05 | `man_05_detected_facts_are_never_written` | After `init` in a monorepo and in a single project, the manifest holds no layout, technology, or marker | `init` writes a layout it did not receive |
+| 001-DOC-01 | `s001_doc_01_project_doc_states_the_limits_and_skipped_directories` | `docs/project.md` states the code's limits and every skipped directory | A limit or a directory name is changed in the document |
+| 001-DOC-02 | `s001_doc_02_readme_and_cli_doc_show_the_real_help` | The README and `docs/cli.md` show the binary's real help for the program and both commands | One line of either document's help changes |
+| 001-DOC-03 | `s001_doc_03_architecture_and_security_describe_the_current_code` | `docs/architecture.md` lists every file in `src/`; `docs/security.md` and the roadmap record the crossed boundary and goal 002 | A module is renamed in the document |
+| 001-DOC-04 | `s001_doc_04_adr_index_matches_each_adr` | Every ADR is in the index, with its own status | The index says `Proposed` for an accepted ADR |
+| 001-DOC-05 | `s001_doc_05_agents_map_lists_every_source_and_test_file` | `AGENTS.md` lists every file in `src/` and `tests/` | Found a real gap on its first run: `src/lib.rs` was missing, and now `tests/docs.rs`; both added |
+
+The documentation tests are in the new `tests/docs.rs`, which also gives each of Spec 000's fourteen documentation and engineering requirements a structural test (recorded in Spec 000's review, section 11). After this audit, every requirement of both specs has a test named after it: 26 in Spec 000 and 40 in Spec 001. `scripts/check` passes with 222 tests on macOS arm64. The traceability check itself is a short script, not committed: for each requirement ID in `spec.md`, it looks for a test named after it.

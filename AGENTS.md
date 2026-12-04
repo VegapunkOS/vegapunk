@@ -18,6 +18,7 @@ Instructions for coding agents working on Vegapunk. This file is an entry point.
 | Path | Contents |
 |---|---|
 | `src/main.rs` | Process boundary only. Put no logic here. |
+| `src/lib.rs` | Library root: declares the modules |
 | `src/cli.rs` | Argument parsing and dispatch |
 | `src/project.rs` | What `vegapunk init` and `vegapunk project` do |
 | `src/manifest.rs`, `src/detect.rs` | The manifest and the detection rules. No I/O. |
@@ -27,6 +28,7 @@ Instructions for coding agents working on Vegapunk. This file is an entry point.
 | `clippy.toml`, `deny.toml` | Lint configuration, forbidden types, and dependency policy |
 | `tests/cli.rs` | Black-box tests of the binary's arguments and output |
 | `tests/project.rs` | Black-box tests of `init` and `project` in temporary directories |
+| `tests/docs.rs` | Checks that the documents match the code and the binary they describe |
 | `tests/supply_chain.rs` | Dependency checks that `cargo-deny` does not make |
 | `specs/NNN-slug/` | One increment: `spec.md` (what), `plan.md` (how), `tasks.md`, `review.md` |
 | `docs/` | [Constitution](docs/constitution.md), [architecture](docs/architecture.md), [roadmap](docs/roadmap.md), [security](docs/security.md), [CLI contract](docs/cli.md), [projects and detection](docs/project.md), [ADRs](docs/adr/README.md) |

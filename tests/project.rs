@@ -848,6 +848,123 @@ fn ini_06_full_stdout_leaves_nothing_behind() {
     assert!(!dir.join(".vegapunk").exists());
 }
 
+/// Arguments, and the files to create before running them.
+type Case<'a> = (&'a [&'a str], &'a [(&'a str, &'a str)]);
+
+#[test]
+fn s001_cli_02_exit_codes_follow_the_contract() {
+    // Each failure maps to ADR-003's codes: usage errors exit 2, runtime
+    // errors exit 3, and no command of this spec exits 1.
+    let usage: &[Case] = &[
+        (&["init", "--layout", "both"], &[]),
+        (&["init", "--name", " x"], &[]),
+        (
+            &["init"],
+            &[("pyproject.toml", ""), ("web/package.json", "{}")],
+        ),
+        (&["project", "--bogus"], &[]),
+    ];
+    for (args, files) in usage {
+        let dir = tempfile::tempdir().unwrap();
+        tree(dir.path(), files);
+        let output = run_in(dir.path(), args);
+        assert_eq!(
+            output.status.code(),
+            Some(2),
+            "{args:?}: {}",
+            text(&output.stderr)
+        );
+    }
+    let manifest = (".vegapunk/project.toml", MANIFEST);
+    let runtime: &[Case] = &[
+        (&["init"], &[manifest]),
+        (&["project"], &[]),
+        (&["project"], &[(".vegapunk/project.toml", "schema = 1\n")]),
+        (&["project"], &[(".vegapunk", "a file")]),
+    ];
+    for (args, files) in runtime {
+        let dir = tempfile::tempdir().unwrap();
+        tree(dir.path(), files);
+        let output = run_in(dir.path(), args);
+        assert_runtime_error(&output);
+    }
+    let dir = tempfile::tempdir().unwrap();
+    assert_eq!(
+        run_in(dir.path(), &["init", "--name", "acme"])
+            .status
+            .code(),
+        Some(0)
+    );
+    assert_eq!(run_in(dir.path(), &["project"]).status.code(), Some(0));
+}
+
+#[test]
+fn det_07_detection_runs_nothing_and_writes_nothing() {
+    // Markers that would leave a trace if Vegapunk ran them.
+    let dir = tempfile::tempdir().unwrap();
+    let trace = "#!/bin/sh\ntouch \"$(dirname \"$0\")/executed\"\n";
+    tree(
+        dir.path(),
+        &[
+            ("setup.py", trace),
+            ("build.gradle", trace),
+            ("CMakeLists.txt", trace),
+            (
+                "package.json",
+                "{\"scripts\": {\"preinstall\": \"touch executed\"}}",
+            ),
+            ("tools/Makefile", "all:\n\ttouch executed\n"),
+        ],
+    );
+    for script in ["setup.py", "build.gradle", "CMakeLists.txt"] {
+        fs::set_permissions(dir.path().join(script), fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let before = snapshot(dir.path());
+    assert_success_quietly(&run_in(
+        dir.path(),
+        &["init", "--name", "acme", "--layout", "single"],
+    ));
+    assert_success_quietly(&run_in(dir.path(), &["project", "--json"]));
+    let mut after = snapshot(dir.path());
+    after.retain(|(path, _)| !path.starts_with(".vegapunk"));
+    assert_eq!(after, before);
+    assert!(!dir.path().join("executed").exists());
+    assert!(!dir.path().join("tools/executed").exists());
+}
+
+fn assert_success_quietly(output: &Output) {
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    assert!(output.stderr.is_empty(), "{}", text(&output.stderr));
+}
+
+#[test]
+fn man_05_detected_facts_are_never_written() {
+    for files in [
+        PNPM,
+        &[("Cargo.toml", "[package]\n"), ("Dockerfile", "")][..],
+    ] {
+        let (_parent, dir) = named_dir("acme");
+        tree(&dir, files);
+        let output = run_in(&dir, &["init"]);
+        assert_success(&output);
+        let manifest = manifest_of(&dir);
+        assert_eq!(manifest, rendered("acme", None));
+        for observation in [
+            "layout",
+            "Rust",
+            "Node.js",
+            "pnpm",
+            "Containers",
+            "Cargo.toml",
+        ] {
+            assert!(
+                !manifest.contains(observation),
+                "{observation} in:\n{manifest}"
+            );
+        }
+    }
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(64))]
 

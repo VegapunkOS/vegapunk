@@ -354,3 +354,16 @@ Every run passed on `ubuntu-latest` and `macos-latest`, including the installati
 3. **Check exit statuses, not only output,** in every shell check (X4).
 4. **Do not hand-roll a parser for a security check.** The first source check parsed `Cargo.lock` itself and was bypassed twice; asking Cargo was both simpler and stronger (Z1, Z2). Each new check still needed an attacker's eye: the next round found two more gaps (W1, W2).
 5. **Review rounds converge but do not end on their own.** Findings went from nine to five to three to two, each set narrower. Decide in advance how many rounds a spec gets.
+
+## 11. Later decisions and changes, recorded during Spec 001
+
+*Written on 2026-12-04, on the Spec 001 branch, so that this record stays current. Spec 000 itself is unchanged.*
+
+- **ADR-003 is accepted** by the maintainer (2026-12-04). AC-011 now waits only on ADR-001 and ADR-002, which remain proposed.
+- **000-CLI-06's tab exception is superseded** by 001-CLI-05: every control character in diagnostics is escaped, newline and tab included. `cli_06_tabs_in_arguments_are_kept_in_errors` was replaced by `s001_cli_05_tabs_are_escaped`, which still verifies 000-CLI-06's escaping. The known limitation N3 (forged lines) is closed.
+- **The usage line** is now `Usage: vegapunk [COMMAND]`, since commands exist; `cli_04_usage_error_has_the_documented_layout` and the CI smoke step were updated.
+- **000-ROB-03 now covers only the invocations Spec 000 defines.** `init` creates files by design (Spec 001), so the property test `rob_01_rob_03_cli_05_arbitrary_arguments` skips argument vectors that name a command.
+
+- **Every requirement now has a test named after it.** Fourteen documentation and engineering requirements were verified by review only. `tests/docs.rs` now checks the structure each asks for: the package layout and thin binary, the pinned toolchain and edition, the lint configuration, the gates in `scripts/check` and CI, a plan justifying each direct dependency, actions pinned to commit SHAs with a read-only token, and the required sections of the README, constitution, security baseline, ADRs, `AGENTS.md`, roadmap, `CONTRIBUTING.md`, `docs/cli.md`, and `docs/architecture.md`. Each was shown to fail when its file was changed. Review still judges the prose, and 000-DOC-04's acceptance of ADR-001 and ADR-002 remains the maintainer's.
+
+Still waiting on the maintainer to close this spec: ADR-001 and ADR-002, the FND-001 deviation (definitions of done for phases 08 and 09), the repository settings, and Q4; Q2 before the first external contribution.
