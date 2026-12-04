@@ -7,7 +7,7 @@
 | Goal | Goal 002 — Project Manifest |
 | Target release | Part of v0.1 (Project Foundation; see the [roadmap](../../docs/roadmap.md#3-releases)) |
 | Depends on | [Spec 000](../000-foundation/spec.md); [ADR-003](../../docs/adr/003-exit-code-contract.md) (accepted 2026-12-04) |
-| Decisions | [ADR-004](../../docs/adr/004-project-manifest.md) (proposed, introduced by this spec) |
+| Decisions | [ADR-004](../../docs/adr/004-project-manifest.md) (introduced by this spec; accepted 2026-12-04) |
 | Research | R10 (Technical Blueprint & Rust Architecture), decisions R10-04 and R10-05 |
 | Plan | [plan.md](plan.md) |
 | Tasks | `tasks.md`, written after this spec is approved |

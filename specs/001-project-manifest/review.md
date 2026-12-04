@@ -232,4 +232,4 @@ All of `scripts/check` and `scripts/check --offline` pass locally on macOS arm64
 | AC-013 | Partial: local gates pass, and the CI smoke step was replayed locally by the author and the reviewer. CI itself has not run; it needs the maintainer's authorization to push. |
 | AC-014 | Pass after the round-1 and round-2 fixes, which were not re-verified independently |
 | AC-015 to AC-017 | Pass; confirmed by round 1 |
-| AC-018 | Open: CI, and the maintainer's decision on ADR-004 |
+| AC-018 | Open: CI. The maintainer accepted ADR-004 on 2026-12-04. |
