@@ -3,8 +3,11 @@
 # CI runs this same script, with the same pinned toolchain and cargo-deny version.
 #
 # Usage: scripts/check [--offline]
-#   --offline  Check advisories against the cached database instead of fetching it.
+#   --offline  Run every cargo command offline and check advisories against the
+#              cached database instead of fetching it.
 set -eu
+
+deny_version=0.22.3
 
 usage() {
     echo "usage: scripts/check [--offline]" >&2
@@ -20,9 +23,16 @@ esac
 
 cd "$(dirname "$0")/.."
 
-if ! command -v cargo-deny >/dev/null 2>&1; then
-    echo "error: cargo-deny is not installed; run: cargo install --locked cargo-deny@0.22.3" >&2
+installed=$(cargo deny --version 2>/dev/null || true)
+if [ "$installed" != "cargo-deny $deny_version" ]; then
+    echo "error: scripts/check needs cargo-deny $deny_version, found: ${installed:-none}" >&2
+    echo "run: cargo install --locked cargo-deny@$deny_version" >&2
     exit 1
+fi
+
+if [ "$offline" -eq 1 ]; then
+    CARGO_NET_OFFLINE=true
+    export CARGO_NET_OFFLINE
 fi
 
 gate() {

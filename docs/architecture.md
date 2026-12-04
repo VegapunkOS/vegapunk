@@ -34,7 +34,7 @@ Vegapunk is a single Rust binary, `vegapunk`, with no commands yet. It parses it
 - **No panics on input:** property-based tests run the binary with arbitrary argument vectors, including invalid UTF-8.
 - **Plain-text output:** clap's color support is disabled, diagnostics are rendered as plain text, and control characters in echoed user input are escaped.
 - **One runtime dependency:** `clap`. Justified in [plan D-02](../specs/000-foundation/plan.md#d-02--argument-parsing-with-clap-builder-api).
-- **Supply-chain policy:** `deny.toml` enforces a license allow-list, rejects known vulnerabilities and unmaintained crates, allows only crates.io, and bans networking and async-runtime crates. `clippy.toml` forbids the standard library's network sockets and `std::process::Command`.
+- **Supply-chain policy:** `deny.toml` enforces a license allow-list, rejects known vulnerabilities and unmaintained crates, allows no registry other than crates.io and no Git sources, and bans networking and async-runtime crates. `clippy.toml` forbids the standard library's network sockets, name resolution, and `std::process::Command`.
 
 ### Quality gates
 
@@ -42,13 +42,13 @@ Vegapunk is a single Rust binary, `vegapunk`, with no commands yet. It parses it
 
 ## 2. Proposed architecture
 
-These decisions are recorded but not accepted. Under the [ADR lifecycle](adr/README.md#lifecycle), only the specification that introduces a proposed ADR may depend on it, and that specification cannot close until the ADR is accepted.
+These decisions are recorded but not accepted. Under the [ADR lifecycle](adr/README.md#lifecycle), only the specification that introduces a proposed ADR may depend on it, and that specification cannot close until the ADR is accepted, or rejected and the specification updated so that it no longer depends on it.
 
 | Decision | Status | Summary |
 |---|---|---|
 | [ADR-001](adr/001-deterministic-core.md) | Proposed | The core never calls models. Model reasoning is delegated to external agents, and the core validates their output deterministically. |
 | [ADR-002](adr/002-extensions-as-external-processes.md) | Proposed | Checks, trackers, agents, and other integrations run as external processes that speak versioned protocols. There is no provider-specific code in the core. |
-| [ADR-003](adr/003-exit-code-contract.md) | Proposed | Exit codes separate negative outcomes (1), usage errors (2), and runtime errors (3). Introduced and implemented by Spec 000, which cannot close until it is accepted. |
+| [ADR-003](adr/003-exit-code-contract.md) | Proposed | Exit codes separate negative outcomes (1), usage errors (2), and runtime errors (3). Introduced and implemented by Spec 000, which cannot close until it is accepted, or rejected and Spec 000 updated. |
 
 Decisions not yet made. Each will be settled by the increment that first needs it:
 

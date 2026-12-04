@@ -30,7 +30,7 @@ These principles were approved with Goal 001 (Foundation).
 ### P4 · Local first
 
 - **Rule:** core functionality works without any cloud service. Vegapunk sends no telemetry and transmits no project information anywhere unless the user explicitly configures it.
-- **Verification:** automated: `deny.toml` bans networking crates and `clippy.toml` forbids the standard library's sockets, until an ADR allows them. Review: "Does this change send data anywhere?"
+- **Verification:** automated: `deny.toml` bans networking crates and `clippy.toml` forbids the standard library's sockets and name resolution, until an ADR allows them. Review: "Does this change send data anywhere?"
 - **Applies from:** Phase 00.
 
 ### P5 · Deterministic core

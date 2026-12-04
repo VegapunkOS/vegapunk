@@ -45,7 +45,8 @@ deny = [
 ]
 
 [sources]
-# crates.io only: no git dependencies and no other registries.
+# No registry other than crates.io and no Git dependencies. cargo-deny does not
+# check path dependencies: those are first-party code, reviewed with the change.
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]

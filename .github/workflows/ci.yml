@@ -39,9 +39,13 @@ jobs:
         run: scripts/check
 
       - name: Install from source and run with an empty environment
+        shell: bash
         run: |
           cargo install --locked --path . --root "$RUNNER_TEMP/vegapunk"
           bin="$RUNNER_TEMP/vegapunk/bin/vegapunk"
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
-          test "$(env -i "$bin" --version)" = "vegapunk $version"
-          env -i "$bin" --help | grep -q '^Usage: vegapunk$'
+          # Each output is captured on its own line, so a non-zero exit fails the step.
+          version_output=$(env -i "$bin" --version)
+          test "$version_output" = "vegapunk $version"
+          help_output=$(env -i "$bin" --help)
+          grep -q '^Usage: vegapunk$' <<< "$help_output"

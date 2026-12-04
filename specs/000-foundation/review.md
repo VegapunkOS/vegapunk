@@ -1,5 +1,7 @@
 # Spec 000 — Close-out Review
 
+> **Contents.** Sections 1–7: two review rounds by a separate Claude session, on the uncommitted working tree. Section 8: the implementer's follow-up to round 2. Section 9: a cross-model review of commit `5a3719e` by Codex, and the implementer's fixes. Section 10: automated evaluations of commit `5a3719e`.
+
 ## 1. Header
 
 | Field | Value |
@@ -223,3 +225,64 @@ After these changes:
 
 - `scripts/check` and `scripts/check --offline` exit 0 on macOS arm64.
 - The suite has 35 tests: 11 library and 24 black-box (25 on Linux).
+
+## 9. Cross-model review of commit `5a3719e`
+
+### 9.1 Method
+
+| Field | Value |
+|---|---|
+| Reviewer | OpenAI Codex CLI 0.169.1, model `gpt-6.2-sol`, reasoning effort medium. A different model family from the implementer and from the reviewer of sections 1–7. Not a human. |
+| Date | 2026-12-04 |
+| Target | Commit `5a3719e` on branch `goal-001-foundation` ([PR #1](https://github.com/VegapunkOS/vegapunk/pull/1)), in a private clone |
+| Sandbox | Writes allowed only in the clone, the temporary directory, and `~/.cargo`. No network: every cargo command ran offline. |
+| Instructions | Find defects in the code, tests, gates, documents, and status records. Form a view of the code before reading this review. Leave the clone clean. |
+
+Codex ran the gates, built and installed the commit from a fresh clone, probed the binary with raw argument bytes, pipes, and pseudo-terminals, and tried mutations and lint probes in scratch copies. It left the clone clean. Its full report is not stored in the repository; the findings below are summarized from it.
+
+### 9.2 Findings and fixes
+
+*The **Fix** and **Evidence** columns were written by the implementer. Codex has not re-verified them yet.*
+
+| # | Codex severity | Finding | Fix | Evidence observed by the implementer |
+|---|---|---|---|---|
+| X1 | Blocker for close-out | AC-011 is unmet: all three ADRs are `Proposed`. The ADR lifecycle also contradicted AC-011: AC-011 allows a rejected ADR followed by a spec update, but the lifecycle said the spec cannot close until the ADR is accepted. | The lifecycle now reads "accepted, or rejected and the specification updated so that it no longer depends on it" (`docs/adr/README.md`, `docs/architecture.md`). AC-011 still waits on a maintainer. | Documentation change only |
+| X2 | Major | A short-option group such as `-hx`, `-h=1`, `-h` followed by a newline, or `-h` followed by invalid UTF-8 prints help and exits 0. This contradicted section 8's N3 claim that any argument containing a newline is a usage error. | The behavior is kept and documented as a rule: a group is read one letter at a time, so `-hx` means `-h -x`, consistent with help taking precedence (`docs/cli.md`, 000-CLI-04, spec section 7). The N3 claim is corrected: an argument with a newline is a usage error unless it follows help or version. In that case nothing is echoed, so no line can be forged in a diagnostic. **Reversible assumption:** rejecting such groups strictly is possible if a maintainer prefers it. | New tests `cli_01_short_option_group_is_read_letter_by_letter`, `cli_02_version_ignores_arguments_after_it`, and `cli_04_invalid_letter_before_help_in_a_group_is_a_usage_error` |
+| X3 | Major | `cargo-deny` accepts a local path dependency, so "crates.io only" was overstated. | The claim now reads "no registry other than crates.io and no Git sources". A path dependency is first-party code in this repository and is reviewed with the change (000-ENG-05, `security.md`, `architecture.md`, plan D-08, `deny.toml`). | Documentation change only |
+| X4 | Major | The CI install check discarded the binary's exit status, so a binary that printed the right text and exited 2 passed. | Each output is captured in its own assignment, and the step runs with `shell: bash`, which adds `pipefail`. | Simulation: a stand-in that prints the expected text and exits 2 fails the step with exit 2; the real binary passes with 0. |
+| X5 | Minor | `scripts/check` accepted any `cargo-deny` version, and `--offline` applied only to `cargo deny`. | The script refuses any version other than 0.22.3. `--offline` sets `CARGO_NET_OFFLINE=true` for every cargo command. | A stand-in reporting `cargo-deny 0.21.0` makes the script exit 1 with the install command. |
+| X6 | Minor | `std::net::ToSocketAddrs::to_socket_addrs` (name resolution) passed clippy. | Added to `disallowed-methods`. Plan D-04 now calls the lints a guard, not a proof. | Three call forms (`ToSocketAddrs::to_socket_addrs(&x)`, `"host:0".to_socket_addrs()`, `("host", 0).to_socket_addrs()`) fail clippy. |
+| X7 | Minor | The property test missed C1 controls such as U+009B: replacing `is_control` with `is_ascii_control` passed all tests. Its "panicked" check also failed when the input itself contained "panicked". | The property test rejects any control character other than newline and tab, and samples C1 inputs. The "panicked" check is removed: a panic exits with 101, which the exit-code check already rejects. `cli_06_control_characters_in_arguments_are_escaped_in_errors` now includes U+009B. | The `is_ascii_control` mutation now fails two tests. |
+| X8 | Minor | Several tests could pass with their behavior broken. | The closed-pipe test closes the reader before the binary starts. The `--` test compares its standard error with the no-arguments case. Version precedence has its own tests. The error-source tests check the concrete source type. The read-only directory test is renamed `rob_03_works_in_a_read_only_working_directory`, and `security.md` now claims only that the working directory is left unchanged. **Not changed:** newlines echoed in diagnostics stay unpinned, because `docs/cli.md` lists them as a limitation to revisit, not as a contract. | Mutation "a broken pipe is a runtime error" now fails `rob_02_closed_stdout_pipe_exits_0_without_messages` on every run. |
+| X9 | Minor | Status records overstated or were out of date: FND-001 was `Done` although phases 08 and 09 have no definition of done; FND-009 and this review said nothing was committed; sections 2 and 3 say every black-box invocation runs with an empty environment, but the color test adds `CLICOLOR_FORCE` and `TERM`. | FND-001 records the deviation for the maintainer. FND-006, FND-009, and FND-010 cite the commit and the CI run. **Correction to sections 2 and 3:** black-box invocations start from an empty environment; the color test adds the two variables it needs, and the test helper keeps `LLVM_PROFILE_FILE` when a coverage tool sets it. | Documentation change only |
+
+After these fixes, on macOS arm64:
+
+- `scripts/check` and `scripts/check --offline` exit 0.
+- The suite has 39 tests: 11 library and 28 black-box (29 on Linux).
+- `cargo-mutants`: 23 mutants, 20 caught, 3 unviable, 0 missed.
+- `cargo-llvm-cov`: 96.47% of lines, with the same two uncovered places as in section 10.
+
+### 9.3 Acceptance criteria according to Codex, at `5a3719e`
+
+Confirmed: AC-001, AC-002, AC-006, AC-007, AC-008 (for tested inputs), AC-013 (Linux `/dev/full` not run by Codex). Confirmed on macOS only: AC-004, AC-005, AC-009. Refuted: AC-003, by X2. Qualified: AC-010, by X3. Unmet: AC-011. Partial: AC-012.
+
+## 10. Automated evaluations of commit `5a3719e`
+
+*Run by the implementer.*
+
+| Evaluation | Result |
+|---|---|
+| CI ([run 47338508347](https://github.com/VegapunkOS/vegapunk/actions/runs/47338508347)) | Passed on `ubuntu-latest` and `macos-latest`. Linux ran 25 black-box tests, including `cli_07_failed_write_to_stdout_is_reported_and_exits_3` against `/dev/full`, which had never run before. The install check passed on both. |
+| Mutation testing (`cargo-mutants` 27.1.0) | 23 mutants: 20 caught, 3 unviable, 0 missed. |
+| Coverage (`cargo-llvm-cov` 0.9.3) | 96.41% of lines (161 of 167), 97.44% of regions. Uncovered: the `Ok(_)` branch in `cli.rs`, documented as unreachable, and the `flush` method of a test writer that is never reached. |
+| Reproducible build | Three release builds on the same machine, from the same source path, into different target directories, produced the same SHA-256 (`dc7f447c…`). Reproducibility across machines is not verified. |
+| Traceability | All 26 requirement IDs have evidence: the 13 CLI and ROB requirements through tests named after them, the 13 DOC and ENG requirements through the gates and this review. |
+
+Measuring coverage exposed a test-harness gap. The black-box tests cleared the whole environment, including `LLVM_PROFILE_FILE`, so the instrumented binary wrote its profile into the working directory. The property test correctly reported that as a side effect. The test helper now keeps that one variable when it is set.
+
+### 10.1 Lessons
+
+1. **A different model family found what two same-family rounds missed:** three major findings (X2–X4), each with a concrete reproduction.
+2. **A perfect mutation score is not proof.** `cargo-mutants` reported no missed mutants, yet a hand-written mutation (X7) survived, because the tool does not generate that kind of change. Use both.
+3. **Check exit statuses, not only output,** in every shell check (X4).

@@ -32,7 +32,7 @@ After FND-002, three tracks can run in parallel: FND-003 → 005 → 004, FND-00
 
 ### FND-001 · Write the vision, non-goals, and English roadmap
 
-- **Status:** Done
+- **Status:** Done, with one deviation for the maintainer to accept: the roadmap gives definitions of done for phases 00–07 only. Phases 08 and 09 say that theirs are not yet defined.
 - **Depends on:** nothing
 - **Size:** M
 - **Covers:** 000-DOC-01, 000-DOC-06
@@ -104,7 +104,7 @@ After FND-002, three tracks can run in parallel: FND-003 → 005 → 004, FND-00
 
 ### FND-006 · Set up quality gates, CI, and the contribution guide
 
-- **Status:** Partly done. `scripts/check` passes locally. CI has not run yet because nothing has been pushed. Repository settings and the Q2 decision are waiting on a maintainer.
+- **Status:** Partly done. `scripts/check` passes locally, and CI passed on Linux and macOS for commit `5a3719e` ([run 47338508347](https://github.com/VegapunkOS/vegapunk/actions/runs/47338508347)). Repository settings and the Q2 decision are waiting on a maintainer.
 - **Depends on:** FND-003; Q4 (assumed)
 - **Size:** M
 - **Covers:** 000-ENG-04, 000-ENG-05, 000-ENG-06, 000-DOC-07
@@ -152,7 +152,7 @@ After FND-002, three tracks can run in parallel: FND-003 → 005 → 004, FND-00
 
 ### FND-009 · Verify installation from a clean clone
 
-- **Status:** Verified locally on macOS arm64 from a clean copy of the working tree: only the files Git would track, with no `target/`. Nothing is committed yet, so a real clone is not possible. CI verification on Linux and macOS waits for the first push.
+- **Status:** Done. CI [run 47338508347](https://github.com/VegapunkOS/vegapunk/actions/runs/47338508347) checked out commit `5a3719e` on Linux and macOS, installed it with `cargo install --locked --path .`, and ran `--version` and `--help` under `env -i`. The Codex review also built and installed that commit from a fresh local clone (`review.md`, section 9).
 - **Depends on:** FND-004, FND-006, FND-007, FND-008
 - **Size:** S
 - **Covers:** AC-004, AC-006, AC-009
@@ -164,7 +164,7 @@ After FND-002, three tracks can run in parallel: FND-003 → 005 → 004, FND-00
 
 ### FND-010 · Close out and review Spec 000
 
-- **Status:** In progress. A separate agent session reviewed the work adversarially, and its findings were fixed and re-verified (see `review.md`). The spec cannot be set to `Done` until the maintainer actions in FND-006, FND-007, and FND-008 are complete, and until CI has run.
+- **Status:** In progress. Two rounds of review by a separate Claude session (sections 1–7 of `review.md`) and one cross-model review of commit `5a3719e` by Codex (section 9). The implementer's fixes for the Codex findings are recorded in section 9 and still need re-verification. The spec cannot be set to `Done` until the maintainer actions in FND-006, FND-007, and FND-008 are complete.
 - **Depends on:** FND-009
 - **Size:** S
 - **Covers:** AC-010, AC-011, AC-012

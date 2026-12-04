@@ -13,7 +13,7 @@ The `vegapunk` binary reads its command-line arguments and writes to standard ou
 - start processes,
 - read environment variables or credentials.
 
-Tests verify the absence of filesystem side effects. Clippy rejects the standard library's network sockets and `std::process::Command`, and the dependency policy blocks networking and async-runtime crates. Everything else, such as file access through `std::fs`, is checked by review. The code is small enough to read in full.
+Tests check that the binary leaves its working directory unchanged. Clippy rejects the standard library's network sockets, name resolution, and `std::process::Command`, and the dependency policy blocks networking and async-runtime crates. Everything else, such as file access through `std::fs`, is checked by review. The code is small enough to read in full.
 
 ## 2. Assets
 
@@ -45,7 +45,7 @@ Tests verify the absence of filesystem side effects. Clippy rejects the standard
 | Vegapunk → managed repository | File contents, file names, symbolic links, Git metadata | Not crossed. Vegapunk does not read files yet. |
 | Vegapunk → external agents | Agent output, claimed results, changed files | Not crossed. Agent execution is planned for Phase 04. |
 | Vegapunk → extensions | Extension output, exit codes, resource usage | Not crossed. Extensions are planned under ADR-002. |
-| Vegapunk → network services | Responses from trackers and registries | Not crossed. Networking crates and the standard library's sockets are banned. |
+| Vegapunk → network services | Responses from trackers and registries | Not crossed. Networking crates and the standard library's sockets and name resolution are banned. |
 | Vegapunk → its own dependencies | Code from crates.io | Crossed at build time. Controlled by the dependency policy. |
 
 ## 5. Rules for future capabilities
@@ -91,7 +91,7 @@ These rules bind every specification that crosses a boundary for the first time.
 - **Dependency policy (`deny.toml`).** It enforces:
   - a license allow-list,
   - rejection of crates with known vulnerabilities, unsound crates, unmaintained crates, and yanked versions,
-  - crates.io as the only source,
+  - crates.io as the only registry, with no Git sources (a path dependency is first-party code in this repository and is reviewed with the change),
   - a ban on networking and async-runtime crates.
 
   Changing a rule needs an ADR.

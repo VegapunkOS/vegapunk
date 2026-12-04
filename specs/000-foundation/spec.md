@@ -81,7 +81,7 @@ Every requirement ID (`000-XXX-NN`) appears in the test name or the review evide
 | 000-CLI-01 | `vegapunk --help` and `vegapunk -h` print usage to standard output and exit with the success code. |
 | 000-CLI-02 | `vegapunk --version` and `vegapunk -V` print `vegapunk <version>` to standard output and exit with the success code. `<version>` is the version declared in `Cargo.toml`. |
 | 000-CLI-03 | `vegapunk` with no arguments prints usage to standard error and exits with the usage-error code. |
-| 000-CLI-04 | An unknown command, unknown flag, or invalid argument produces a message on standard error that names the offending input and points to `--help`. It exits with the usage-error code and writes nothing to standard output. Arguments are read from left to right: arguments after `--help` or `--version` are ignored, and invalid arguments before them are usage errors. |
+| 000-CLI-04 | An unknown command, unknown flag, or invalid argument produces a message on standard error that names the offending input and points to `--help`. It exits with the usage-error code and writes nothing to standard output. Arguments are read from left to right: arguments after `--help` or `--version` are ignored, and invalid arguments before them are usage errors. A group of short options is read one letter at a time, so `-hx` means `-h -x`. |
 | 000-CLI-05 | The binary exits only with codes defined in the exit-code contract (`docs/cli.md`). |
 | 000-CLI-06 | Output contains no ANSI escape sequences, whatever the output destination or environment. Control characters other than newline and tab in echoed user input are escaped. |
 | 000-CLI-07 | If writing requested output fails, the binary prints a message naming the cause to standard error and exits with the runtime-error code (3). A reader that closes the pipe early is not a failure (see 000-ROB-02). Known limitation: when standard output is not open for writing (closed, or opened read-only), output is lost silently (documented in `docs/cli.md`). |
@@ -103,7 +103,7 @@ Every requirement ID (`000-XXX-NN`) appears in the test name or the review evide
 | 000-ENG-02 | The toolchain is pinned in `rust-toolchain.toml`. The minimum supported Rust version is declared in `Cargo.toml` (`rust-version`). The edition is 2024. `Cargo.lock` is committed. |
 | 000-ENG-03 | Unsafe code is forbidden by compiler configuration. `unwrap`, `expect`, `panic!`, `todo!`, `unimplemented!`, and `dbg!` are denied outside tests by lint configuration. |
 | 000-ENG-04 | One local command runs every quality gate: formatting, lints with warnings treated as errors, tests, a release build, and dependency policy checks. Every gate that resolves dependencies uses `--locked`. CI runs the same command on Linux and macOS. |
-| 000-ENG-05 | Every direct dependency has a written justification in the plan or an ADR. Tooling enforces a license allow-list, rejects dependencies with known vulnerabilities or no maintenance, allows only crates.io as a source, and bans networking and async-runtime crates until an ADR allows them. |
+| 000-ENG-05 | Every direct dependency has a written justification in the plan or an ADR. Tooling enforces a license allow-list, rejects dependencies with known vulnerabilities or no maintenance, allows no registry other than crates.io and no Git sources, and bans networking and async-runtime crates until an ADR allows them. |
 | 000-ENG-06 | CI workflows pin third-party actions to full commit SHAs and give the workflow token read-only permissions. |
 
 ### 5.4 Governance documents
@@ -147,7 +147,7 @@ Every requirement ID (`000-XXX-NN`) appears in the test name or the review evide
 - The binary runs correctly with no environment variables at all.
 - The CLI defines no subcommands yet. Every invocation that does not reach `--help` or `--version` is a usage error.
 - `vegapunk --` with nothing after the separator behaves like no arguments.
-- Arguments after `--help` or `--version` are ignored; invalid arguments before them are usage errors.
+- Arguments after `--help` or `--version` are ignored; invalid arguments before them are usage errors. This includes the rest of a short-option group: `-hx` and `-h=1` print help, and `-xh` is a usage error.
 - Control characters in arguments, such as ESC, are escaped when echoed in a diagnostic.
 
 ## 8. Open questions

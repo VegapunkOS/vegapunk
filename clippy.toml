@@ -15,4 +15,5 @@ disallowed-types = [
 ]
 disallowed-methods = [
     { path = "std::process::abort", reason = "Exit only through `Status` (docs/cli.md)" },
+    { path = "std::net::ToSocketAddrs::to_socket_addrs", reason = "No name resolution until an ADR allows network access" },
 ]

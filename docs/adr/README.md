@@ -17,7 +17,7 @@ Decisions that are cheap to reverse belong in the technical plan of the spec tha
 
 | Status | Meaning |
 |---|---|
-| `Proposed` | Drafted and open for review. Only the specification that introduces it may depend on it, and that specification cannot close until the ADR is accepted. |
+| `Proposed` | Drafted and open for review. Only the specification that introduces it may depend on it. That specification cannot close until the ADR is accepted, or rejected and the specification updated so that it no longer depends on it. |
 | `Accepted` | Approved by a maintainer. Code and specs may rely on it. |
 | `Rejected` | Considered and declined. Kept so that the discussion is not repeated. |
 | `Superseded by ADR-NNN` | Replaced by a later decision. Never edited further. |

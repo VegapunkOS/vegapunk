@@ -1,24 +1,33 @@
 //! Black-box tests of the `vegapunk` binary.
 //!
 //! Every test name starts with the ID of the Spec 000 requirement it verifies,
-//! for example `cli_01_...` verifies 000-CLI-01. Every invocation runs with an
-//! empty environment (000-ROB-04).
+//! for example `cli_01_...` verifies 000-CLI-01. Every invocation starts from an
+//! empty environment (000-ROB-04); see `vegapunk()` for the one variable kept
+//! under coverage tools, and the color test for the variables it adds.
 
 // These tests start the binary under test; the ban on starting processes
 // (clippy.toml) applies to Vegapunk itself, not to its tests.
 #![allow(clippy::disallowed_types)]
 
 use std::ffi::OsString;
-use std::process::{Command, Output, Stdio};
+use std::process::{Command, Output};
 
 use proptest::prelude::*;
 
 const ESC: u8 = 0x1b;
 
 /// The binary under test, with an empty environment.
+///
+/// The only exception is `LLVM_PROFILE_FILE`, which coverage tools such as
+/// `cargo llvm-cov` set. Without it, an instrumented binary writes its profile
+/// into the working directory, which the tests rightly report as a side effect.
+/// It is never set in an ordinary test run.
 fn vegapunk() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_vegapunk"));
     command.env_clear();
+    if let Some(profile) = std::env::var_os("LLVM_PROFILE_FILE") {
+        command.env("LLVM_PROFILE_FILE", profile);
+    }
     command
 }
 
@@ -35,6 +44,14 @@ where
 
 fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
+}
+
+/// True if the output contains a control character other than newline and tab:
+/// C0 controls such as ESC, or C1 controls such as CSI (U+009B).
+fn has_control(bytes: &[u8]) -> bool {
+    text(bytes)
+        .chars()
+        .any(|c| c.is_control() && c != '\n' && c != '\t')
 }
 
 fn assert_usage_error(output: &Output) {
@@ -86,6 +103,18 @@ fn cli_01_help_ignores_arguments_after_it() {
     assert!(output.stderr.is_empty());
 }
 
+#[test]
+fn cli_01_short_option_group_is_read_letter_by_letter() {
+    // Documented rule (docs/cli.md): `-hx` is read as `-h -x`, so help takes
+    // effect at `h` and the rest of the group is ignored.
+    for group in ["-hx", "-h=1", "-hV"] {
+        let output = run([group]);
+        assert_eq!(output.status.code(), Some(0), "{group}");
+        assert!(text(&output.stdout).contains("Usage: vegapunk"), "{group}");
+        assert!(output.stderr.is_empty(), "{group}");
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn cli_01_usage_names_vegapunk_whatever_the_program_name() {
@@ -118,6 +147,20 @@ fn cli_02_short_version_prints_name_and_cargo_version() {
         text(&output.stdout),
         format!("vegapunk {}\n", env!("CARGO_PKG_VERSION"))
     );
+}
+
+#[test]
+fn cli_02_version_ignores_arguments_after_it() {
+    for args in [vec!["--version", "deploy", "--frobnicate"], vec!["-Vx"]] {
+        let output = run(args.clone());
+        assert_eq!(output.status.code(), Some(0), "{args:?}");
+        assert_eq!(
+            text(&output.stdout),
+            format!("vegapunk {}\n", env!("CARGO_PKG_VERSION")),
+            "{args:?}"
+        );
+        assert!(output.stderr.is_empty(), "{args:?}");
+    }
 }
 
 #[test]
@@ -170,8 +213,27 @@ fn cli_04_invalid_argument_before_help_is_a_usage_error() {
 }
 
 #[test]
-fn cli_04_double_dash_alone_is_a_usage_error() {
-    assert_usage_error(&run(["--"]));
+fn cli_04_invalid_argument_before_version_is_a_usage_error() {
+    let output = run(["deploy", "--version"]);
+    assert_usage_error(&output);
+    assert!(text(&output.stderr).contains("deploy"));
+}
+
+#[test]
+fn cli_04_invalid_letter_before_help_in_a_group_is_a_usage_error() {
+    let output = run(["-xh"]);
+    assert_usage_error(&output);
+    assert!(text(&output.stderr).contains("'-x'"));
+}
+
+#[test]
+fn cli_04_double_dash_alone_behaves_like_no_arguments() {
+    let dash = run(["--"]);
+    assert_usage_error(&dash);
+    assert_eq!(
+        text(&dash.stderr),
+        text(&run(Vec::<OsString>::new()).stderr)
+    );
 }
 
 #[test]
@@ -201,20 +263,17 @@ fn cli_06_output_contains_no_ansi_escapes_even_when_color_is_forced() {
 
 #[test]
 fn cli_06_control_characters_in_arguments_are_escaped_in_errors() {
-    let output = run(["a\u{1b}[31mred\u{7}"]);
+    // ESC and BEL are C0 controls; U+009B (CSI) is a C1 control that some
+    // terminals also accept as the start of an escape sequence.
+    let output = run(["a\u{1b}[31mred\u{7}\u{9b}"]);
     assert_usage_error(&output);
     assert!(
-        !output.stderr.contains(&ESC),
+        !has_control(&output.stderr),
         "stderr: {:?}",
         text(&output.stderr)
     );
     assert!(
-        !output.stderr.contains(&0x07),
-        "stderr: {:?}",
-        text(&output.stderr)
-    );
-    assert!(
-        text(&output.stderr).contains("a\\u{1b}[31mred\\u{7}"),
+        text(&output.stderr).contains("a\\u{1b}[31mred\\u{7}\\u{9b}"),
         "stderr: {}",
         text(&output.stderr)
     );
@@ -271,7 +330,7 @@ fn rob_01_invalid_utf8_argument_is_a_usage_error() {
 
 #[cfg(unix)]
 #[test]
-fn rob_03_read_only_working_directory_changes_nothing() {
+fn rob_03_works_in_a_read_only_working_directory() {
     use std::os::unix::fs::PermissionsExt;
     let workdir = tempfile::tempdir().expect("a temporary directory");
     let read_only = std::fs::Permissions::from_mode(0o555);
@@ -295,16 +354,15 @@ fn rob_03_read_only_working_directory_changes_nothing() {
 
 #[test]
 fn rob_02_closed_stdout_pipe_exits_0_without_messages() {
-    let mut child = vegapunk()
+    // The reading end is closed before the binary starts, so its write always
+    // fails with a broken pipe.
+    let (reader, writer) = std::io::pipe().expect("a pipe");
+    drop(reader);
+    let output = vegapunk()
         .arg("--help")
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
+        .stdout(writer)
+        .output()
         .expect("the binary should start");
-    // Close the reading end at once. Whether the binary writes before or after
-    // this point varies between runs; both orderings must behave the same.
-    drop(child.stdout.take());
-    let output = child.wait_with_output().expect("the binary should finish");
     assert_eq!(output.status.code(), Some(0));
     assert!(output.stderr.is_empty(), "stderr: {}", text(&output.stderr));
 }
@@ -332,6 +390,8 @@ fn argument() -> impl Strategy<Value = OsString> {
         "help",
         "\u{1b}[31m",
         "--\u{1b}]0;title\u{7}",
+        "\u{9b}31m",
+        "a\u{85}b",
     ])
     .prop_map(OsString::from);
     prop_oneof![known, arbitrary_bytes()]
@@ -354,8 +414,9 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(256))]
 
     /// 000-ROB-01, 000-ROB-03, 000-CLI-05, 000-CLI-06: any argument vector ends
-    /// with a contract exit code and output on the right stream, never a panic or
-    /// an ANSI escape, and leaves the working directory unchanged.
+    /// with a contract exit code and output on the right stream, never a panic
+    /// (which would exit with 101) or a control character other than newline
+    /// and tab, and leaves the working directory unchanged.
     #[test]
     fn rob_01_rob_03_cli_05_arbitrary_arguments(args in prop::collection::vec(argument(), 0..6)) {
         let workdir = tempfile::tempdir().expect("a temporary directory");
@@ -377,9 +438,8 @@ proptest! {
             }
             _ => prop_assert!(false, "exit code {:?} for {:?}", code, args),
         }
-        prop_assert!(!text(&output.stderr).contains("panicked"), "panic for {:?}", args);
-        prop_assert!(!output.stdout.contains(&ESC), "ANSI escape on stdout for {:?}", args);
-        prop_assert!(!output.stderr.contains(&ESC), "ANSI escape on stderr for {:?}", args);
+        prop_assert!(!has_control(&output.stdout), "control character on stdout for {:?}", args);
+        prop_assert!(!has_control(&output.stderr), "control character on stderr for {:?}", args);
         let entries = std::fs::read_dir(workdir.path()).expect("readable").count();
         prop_assert_eq!(entries, 0, "files created for {:?}", args);
     }

@@ -106,7 +106,8 @@ mod tests {
     fn cli_05_usage_errors_end_with_the_usage_status() {
         let error = Error::Usage(clap::Error::new(clap::error::ErrorKind::UnknownArgument));
         assert_eq!(error.status(), Status::Usage);
-        assert!(std::error::Error::source(&error).is_some());
+        let source = std::error::Error::source(&error).expect("a source");
+        assert!(source.downcast_ref::<clap::Error>().is_some());
     }
 
     #[test]
@@ -127,6 +128,8 @@ mod tests {
     #[test]
     fn cli_07_output_error_exposes_its_io_source() {
         let error = Error::Output(io::Error::other("disk full"));
-        assert!(std::error::Error::source(&error).is_some());
+        let source = std::error::Error::source(&error).expect("a source");
+        let io_error = source.downcast_ref::<io::Error>().expect("an io::Error");
+        assert_eq!(io_error.to_string(), "disk full");
     }
 }
