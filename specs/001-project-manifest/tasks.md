@@ -59,7 +59,7 @@ PM-001 and PM-002 can run in parallel. PM-007 and PM-008 can run in parallel.
 
 ### Task 1 · PM-001 · Manifest model
 
-- **Status:** Not started
+- **Status:** Done (commit `8ce8866`; evidence in review.md)
 - **Depends on:** nothing
 - **Size:** M
 - **Covers:** 001-MAN-01 to 001-MAN-06, the diagnostics of 001-PRJ-05 (D-02)
@@ -90,8 +90,8 @@ pub fn render(manifest: &Manifest) -> String;
 
 `NameProblem::describe` copy: `it is empty`, `it is longer than 100 characters`, `it contains a control character`, `it starts or ends with whitespace`, `it is not valid UTF-8`, `the directory has no name`.
 
-- [ ] **Step 1: Add the dependencies.** Edit `Cargo.toml` as in the global constraints and run `cargo fetch` without `--locked`, once, with network access, so that it records the new crates in `Cargo.lock`. Every later command uses `--locked`. `cargo deny check` must pass.
-- [ ] **Step 2: Write the failing tests** in `src/manifest.rs`:
+- [x] **Step 1: Add the dependencies.** Edit `Cargo.toml` as in the global constraints and run `cargo fetch` without `--locked`, once, with network access, so that it records the new crates in `Cargo.lock`. Every later command uses `--locked`. `cargo deny check` must pass.
+- [x] **Step 2: Write the failing tests** in `src/manifest.rs`:
 
 ```rust
 man_06_renders_exact_bytes:
@@ -116,17 +116,17 @@ proptest man_06_valid_names_round_trip(name in any valid name, layout in option 
   parse(render(&m).as_bytes()) == Ok(m) }
 ```
 
-- [ ] **Step 3: Run** `cargo test --locked manifest` — expected: compile failure, then failures for every test above.
-- [ ] **Step 4: Implement** the five reading steps of D-02 (step 1, the file checks, belongs to PM-004). Generic parse: `toml::from_str::<toml::Table>`. Typed parse of the original text into private structs with `#[serde(deny_unknown_fields)]` and `name: toml::Spanned<String>`. Position: line and column computed from `toml::de::Error::span()` or the `Spanned` range, both counted from 1, the column in characters. Never use the error's `Display`; take `message()`, escape every control character, and cut any quoted key or value to 100 characters followed by `…`. Render with `toml::to_string` of a private struct `{ schema, project: { name, layout } }` after the header comment line.
-- [ ] **Step 5: Run** `cargo test --locked manifest` — expected: PASS. Then `scripts/check`.
-- [ ] **Step 6: Document** the manifest format, schema 0, name rules, and the compatibility policy (link ADR-004) in `docs/project.md`, section "Manifest".
-- [ ] **Step 7: Commit** (once authorized): `Add the project manifest model`.
+- [x] **Step 3: Run** `cargo test --locked manifest` — expected: compile failure, then failures for every test above.
+- [x] **Step 4: Implement** the five reading steps of D-02 (step 1, the file checks, belongs to PM-004). Generic parse: `toml::from_str::<toml::Table>`. Typed parse of the original text into private structs with `#[serde(deny_unknown_fields)]` and `name: toml::Spanned<String>`. Position: line and column computed from `toml::de::Error::span()` or the `Spanned` range, both counted from 1, the column in characters. Never use the error's `Display`; take `message()`, escape every control character, and cut any quoted key or value to 100 characters followed by `…`. Render with `toml::to_string` of a private struct `{ schema, project: { name, layout } }` after the header comment line.
+- [x] **Step 5: Run** `cargo test --locked manifest` — expected: PASS. Then `scripts/check`.
+- [x] **Step 6: Document** the manifest format, schema 0, name rules, and the compatibility policy (link ADR-004) in `docs/project.md`, section "Manifest".
+- [x] **Step 7: Commit** (once authorized): `Add the project manifest model`.
 
 **Done when:** the tests above pass; `cargo tree -e normal` lists only clap, serde, toml, and their dependencies; `scripts/check` passes.
 
 ### Task 2 · PM-002 · Detection rules
 
-- **Status:** Not started
+- **Status:** Done (commit `d464a13`; evidence in review.md)
 - **Depends on:** nothing
 - **Size:** M
 - **Covers:** 001-DET-02 to 001-DET-04, 001-DET-06 (ordering), 001-DOC-01 (detection part)
@@ -163,7 +163,7 @@ pub enum Reason { SeveralProjects, DeclaredWithoutProjects, Incomplete }  // as_
 
 The marker table is one `const` slice of `(pattern, technology, kind)` with exactly the rows of D-06. `*.ext` matches a name that ends with `.ext` and is longer than it. Matching is exact and case-sensitive. Two markers with the same technology in one directory, such as `go.mod` and `go.work`, give one technology with both files as evidence.
 
-- [ ] **Step 1: Write the failing tests** in `src/detect.rs`, building `Listing` values by hand:
+- [x] **Step 1: Write the failing tests** in `src/detect.rs`, building `Listing` values by hand:
 
 ```rust
 det_02_markers_match_exact_names:        is_marker(b"Cargo.toml"), !is_marker(b"cargo.toml"), is_marker(b"main.tf"), !is_marker(b".tf")
@@ -186,17 +186,17 @@ det_06_root_component_sorts_first:       components "-x" and "." -> "." first
 proptest det_06_order_of_the_listing_does_not_matter(listing, permutation) { analyze(shuffled) == analyze(listing) }
 ```
 
-- [ ] **Step 2: Run** `cargo test --locked detect` — expected: failures for every test above.
-- [ ] **Step 3: Implement.** Add `serde_json` as in the global constraints (`cargo fetch` once, as in PM-001). Implement `analyze` with the declaration rules of D-06 and the first-match table of D-07. `package.json` is read as `serde_json::Value`, whose duplicate-key behavior is the last value; root file contents that are not UTF-8 or do not parse produce an `Unparsable` gap.
-- [ ] **Step 4: Run** `cargo test --locked detect` — expected: PASS. Then `scripts/check`.
-- [ ] **Step 5: Document** in `docs/project.md`, section "Detection": the two marker tables with headings `### Project markers` and `### Technology markers` and columns `| Markers | Technology |` (markers in backticks, comma-separated), the declaration rules, the layout table of D-07, the skipped directories and limits of D-05, the case and normalization behavior of 001-DET-06, and the known gaps.
-- [ ] **Step 6: Commit** (once authorized): `Add the detection rules`.
+- [x] **Step 2: Run** `cargo test --locked detect` — expected: failures for every test above.
+- [x] **Step 3: Implement.** Add `serde_json` as in the global constraints (`cargo fetch` once, as in PM-001). Implement `analyze` with the declaration rules of D-06 and the first-match table of D-07. `package.json` is read as `serde_json::Value`, whose duplicate-key behavior is the last value; root file contents that are not UTF-8 or do not parse produce an `Unparsable` gap.
+- [x] **Step 4: Run** `cargo test --locked detect` — expected: PASS. Then `scripts/check`.
+- [x] **Step 5: Document** in `docs/project.md`, section "Detection": the two marker tables with headings `### Project markers` and `### Technology markers` and columns `| Markers | Technology |` (markers in backticks, comma-separated), the declaration rules, the layout table of D-07, the skipped directories and limits of D-05, the case and normalization behavior of 001-DET-06, and the known gaps.
+- [x] **Step 6: Commit** (once authorized): `Add the detection rules`.
 
 **Done when:** the tests above pass, including the table comparison against `docs/project.md`.
 
 ### Task 3 · PM-003 · Bounded walk and the filesystem lint
 
-- **Status:** Not started
+- **Status:** Done (commit `215a3d1`; evidence in review.md)
 - **Depends on:** PM-002
 - **Size:** M
 - **Covers:** 001-DET-01, 001-DET-05, 001-DET-06 (walk), 001-DET-07, D-10
@@ -216,8 +216,8 @@ pub fn walk(root: &Path, limits: &Limits) -> Result<Listing, Error>;
 
 `Error::Io { action: &'static str, path: String, source: io::Error }` is added to `src/error.rs` here, with status Runtime and the message `error: could not {action} {path}: {source}\n`.
 
-- [ ] **Step 1: Add the lint.** Extend `clippy.toml` with the types and methods of D-10, each with the reason `File access goes through src/files.rs (Spec 001 plan D-10)`. Run `cargo clippy --all-targets --locked -- -D warnings`: expected to fail in the two test files until their allowances are added, then pass.
-- [ ] **Step 2: Write the failing tests** in `src/files.rs` (tempdir fixtures, `std::os::unix::fs::symlink`, permissions via `PermissionsExt`):
+- [x] **Step 1: Add the lint.** Extend `clippy.toml` with the types and methods of D-10, each with the reason `File access goes through src/files.rs (Spec 001 plan D-10)`. Run `cargo clippy --all-targets --locked -- -D warnings`: expected to fail in the two test files until their allowances are added, then pass.
+- [x] **Step 2: Write the failing tests** in `src/files.rs` (tempdir fixtures, `std::os::unix::fs::symlink`, permissions via `PermissionsExt`):
 
 ```rust
 det_01_symlinks_are_not_followed:          link -> outside dir holding Cargo.toml; loop link -> no marker, no gap
@@ -235,16 +235,16 @@ proptest det_06_creation_order_does_not_change_the_listing(tree of ≤ 12 paths,
   analyze(&walk(a)) == analyze(&walk(b)) }
 ```
 
-- [ ] **Step 3: Run** `cargo test --locked files` — expected: failures.
-- [ ] **Step 4: Implement** `walk` as specified in D-05: explicit stack; list each directory fully while counting against the remaining budget, stopping the listing as soon as it would pass it; on any listing or `file_type` error, drop that directory's entries and record `Unreadable`; sort entries by name bytes; push subdirectories in reverse order; read the root `Cargo.toml` and `package.json` by their listed names, with `take(file_bytes + 1)`, checking `File::metadata().is_file()` on the handle. `src/files.rs` starts with `#![allow(clippy::disallowed_types, clippy::disallowed_methods)]` and a comment pointing to plan D-10.
-- [ ] **Step 5: Run** `cargo test --locked files` — expected: PASS. Then `scripts/check`, and confirm that `grep -rn "std::fs\|fs::" src --include=*.rs` shows file access only in `src/files.rs`.
-- [ ] **Step 6: Commit** (once authorized): `Add the bounded directory walk`.
+- [x] **Step 3: Run** `cargo test --locked files` — expected: failures.
+- [x] **Step 4: Implement** `walk` as specified in D-05: explicit stack; list each directory fully while counting against the remaining budget, stopping the listing as soon as it would pass it; on any listing or `file_type` error, drop that directory's entries and record `Unreadable`; sort entries by name bytes; push subdirectories in reverse order; read the root `Cargo.toml` and `package.json` by their listed names, with `take(file_bytes + 1)`, checking `File::metadata().is_file()` on the handle. `src/files.rs` starts with `#![allow(clippy::disallowed_types, clippy::disallowed_methods)]` and a comment pointing to plan D-10.
+- [x] **Step 5: Run** `cargo test --locked files` — expected: PASS. Then `scripts/check`, and confirm that `grep -rn "std::fs\|fs::" src --include=*.rs` shows file access only in `src/files.rs`.
+- [x] **Step 6: Commit** (once authorized): `Add the bounded directory walk`.
 
 **Done when:** the tests above pass; a scratch call of `std::fs::read` in `src/detect.rs` makes clippy fail (checked, then reverted).
 
 ### Task 4 · PM-004 · Reading and creating the manifest file
 
-- **Status:** Not started
+- **Status:** Done (commit `40d61d5`; evidence in review.md)
 - **Depends on:** PM-001, PM-003
 - **Size:** M
 - **Covers:** 001-FS-01, 001-FS-03, 001-FS-04, 001-INI-04, 001-INI-05, the file part of 001-INI-06, D-02 step 1, D-04
@@ -271,7 +271,7 @@ Error::LeftBehind { cause: Box<Error>, left: Vec<String> }
 
 `found` is one of `a symbolic link`, `a directory`, `a regular file`, `a FIFO`, `a socket`, `a device`, `something else`.
 
-- [ ] **Step 1: Write the failing tests** in `src/files.rs`:
+- [x] **Step 1: Write the failing tests** in `src/files.rs`:
 
 ```rust
 fs_01_symlinked_manifest_is_refused:        .vegapunk/project.toml -> link -> WrongFileType { found: "a symbolic link", .. }
@@ -289,16 +289,16 @@ fs_04_undo_leaves_an_empty_tree:            create, undo -> Ok, root empty
 ini_06_failed_creation_cleans_up:           read-only root (skip as root) -> Err(Io), nothing left
 ```
 
-- [ ] **Step 2: Run** `cargo test --locked files` — expected: the new tests fail.
-- [ ] **Step 3: Implement** with `symlink_metadata` checks before opening, `File::metadata()` on the handle, `take(MAX_BYTES + 1)`; creation as D-04 steps 1–4 with `create_dir`, `OpenOptions::new().write(true).create_new(true)`, `sync_all`, `rename`, then `File::open(dir).sync_all()` for `.vegapunk` and the root. `undo` uses `remove_file` on the names it created and `remove_dir`, never `remove_dir_all`.
-- [ ] **Step 4: Run** `cargo test --locked files` — expected: PASS. Then `scripts/check`.
-- [ ] **Step 5: Commit** (once authorized): `Read and create the manifest file safely`.
+- [x] **Step 2: Run** `cargo test --locked files` — expected: the new tests fail.
+- [x] **Step 3: Implement** with `symlink_metadata` checks before opening, `File::metadata()` on the handle, `take(MAX_BYTES + 1)`; creation as D-04 steps 1–4 with `create_dir`, `OpenOptions::new().write(true).create_new(true)`, `sync_all`, `rename`, then `File::open(dir).sync_all()` for `.vegapunk` and the root. `undo` uses `remove_file` on the names it created and `remove_dir`, never `remove_dir_all`.
+- [x] **Step 4: Run** `cargo test --locked files` — expected: PASS. Then `scripts/check`.
+- [x] **Step 5: Commit** (once authorized): `Read and create the manifest file safely`.
 
 **Done when:** the tests above pass; `grep -n "remove_dir_all\|File::create\|fs::write" src/files.rs` finds nothing.
 
 ### Task 5 · PM-005 · Report rendering
 
-- **Status:** Not started
+- **Status:** Done (commit `2f96df3`; evidence in review.md)
 - **Depends on:** PM-001, PM-002
 - **Size:** M
 - **Covers:** 001-PRJ-02, 001-PRJ-03, 001-FS-02, 001-INI-07 (format), the stderr text of 001-INI-03 (D-11, D-08)
@@ -320,7 +320,7 @@ pub fn escape(text: &str) -> String;                 // every control character,
 pub fn write(stdout: &mut dyn Write, text: &str) -> Result<(), Error>;  // BrokenPipe -> Ok(())
 ```
 
-- [ ] **Step 1: Write the failing tests** in `src/report.rs`:
+- [x] **Step 1: Write the failing tests** in `src/report.rs`:
 
 ```rust
 prj_02_text_report_matches_d11:       the D-11 sample detection -> exactly the D-11 text block
@@ -339,16 +339,16 @@ ini_03_suggestions_repeat_name_and_json: name "it's -x", json -> "vegapunk init 
 
 `write` keeps the Spec 000 tests (`cli_07_...`, `rob_02_...`), moved with it.
 
-- [ ] **Step 2: Run** `cargo test --locked report` — expected: failures.
-- [ ] **Step 3: Implement.** Text columns are aligned by character count. JSON uses private `#[derive(Serialize)]` structs whose field order is the key order; paths go through `RelPath::display`. Pattern-marker evidence in text shows the first file and `(+N more)`.
-- [ ] **Step 4: Run** `cargo test --locked` — expected: PASS. Then `scripts/check`.
-- [ ] **Step 5: Commit** (once authorized): `Render the project report as text and JSON`.
+- [x] **Step 2: Run** `cargo test --locked report` — expected: failures.
+- [x] **Step 3: Implement.** Text columns are aligned by character count. JSON uses private `#[derive(Serialize)]` structs whose field order is the key order; paths go through `RelPath::display`. Pattern-marker evidence in text shows the first file and `(+N more)`.
+- [x] **Step 4: Run** `cargo test --locked` — expected: PASS. Then `scripts/check`.
+- [x] **Step 5: Commit** (once authorized): `Render the project report as text and JSON`.
 
 **Done when:** the tests above pass; the Spec 000 output tests still pass from their new place.
 
 ### Task 6 · PM-006 · `vegapunk project`
 
-- **Status:** Not started
+- **Status:** Done (commit `99a337d`; evidence in review.md)
 - **Depends on:** PM-004, PM-005
 - **Size:** M
 - **Covers:** 001-PRJ-01 to 001-PRJ-05, 001-CLI-01 to 001-CLI-04, 001-DET-07, 001-FS-02, 001-FS-03; AC-007, AC-009, AC-011 (manifest part)
@@ -369,7 +369,7 @@ Error::InvalidManifest(manifest::Invalid)   // "error: invalid manifest .vegapun
 
 A `current_dir` error becomes `Error::Io { action: "read", path: "the current directory".into(), .. }`, only when a command runs. `tests/project.rs` has helpers `vegapunk_in(dir, args) -> Output` (empty environment, as in `tests/cli.rs`), `tree(dir, &[(path, contents)])`, and `snapshot(dir) -> Vec<(PathBuf, Vec<u8>)>`.
 
-- [ ] **Step 1: Write the failing tests.** In `src/cli.rs`: `prj_01_missing_current_directory_is_a_runtime_error` (`run(["vegapunk", "project"], Err(NotFound.into()), ..)` → `Status::Runtime`; `["vegapunk", "--help"]` with the same error → `Status::Success`). In `tests/project.rs`, with a hand-written manifest:
+- [x] **Step 1: Write the failing tests.** In `src/cli.rs`: `prj_01_missing_current_directory_is_a_runtime_error` (`run(["vegapunk", "project"], Err(NotFound.into()), ..)` → `Status::Runtime`; `["vegapunk", "--help"]` with the same error → `Status::Success`). In `tests/project.rs`, with a hand-written manifest:
 
 ```rust
 prj_01_reports_and_changes_nothing:        snapshot before == after; exit 0; stdout starts "Project:   acme\n"
@@ -384,16 +384,16 @@ fs_02_non_utf8_names_are_shown_lossily_in_byte_order:  #[cfg(target_os = "linux"
 proptest fs_03_arbitrary_manifest_bytes(bytes; 64 cases) { exit code is 0 or 3 }
 ```
 
-- [ ] **Step 2: Run** `cargo test --locked` — expected: the new tests fail.
-- [ ] **Step 3: Implement** `show`: `files::read_manifest` → `manifest::parse` → `files::walk(root, &files::LIMITS)` → `detect::analyze` → `report::layout_view(manifest.layout, ..)` → `report::text` or `report::json` → `report::write`. In `cli.rs`, the `project` subcommand with `--json` (`ArgAction::SetTrue`), and `disable_help_subcommand(true)`.
-- [ ] **Step 4: Run** `cargo test --locked` — expected: PASS, Spec 000 suites included (update their help-text assertions only where the new usage line requires it). Then `scripts/check`.
-- [ ] **Step 5: Commit** (once authorized): `Add vegapunk project`.
+- [x] **Step 2: Run** `cargo test --locked` — expected: the new tests fail.
+- [x] **Step 3: Implement** `show`: `files::read_manifest` → `manifest::parse` → `files::walk(root, &files::LIMITS)` → `detect::analyze` → `report::layout_view(manifest.layout, ..)` → `report::text` or `report::json` → `report::write`. In `cli.rs`, the `project` subcommand with `--json` (`ArgAction::SetTrue`), and `disable_help_subcommand(true)`.
+- [x] **Step 4: Run** `cargo test --locked` — expected: PASS, Spec 000 suites included (update their help-text assertions only where the new usage line requires it). Then `scripts/check`.
+- [x] **Step 5: Commit** (once authorized): `Add vegapunk project`.
 
 **Done when:** the tests above pass; `vegapunk project` in a scratch copy of a real repository prints a report and leaves `git status` clean.
 
 ### Task 7 · PM-007 · `vegapunk init`
 
-- **Status:** Not started
+- **Status:** Done (commit `710190b`; evidence in review.md)
 - **Depends on:** PM-006
 - **Size:** M
 - **Covers:** 001-INI-01 to 001-INI-08, 001-MAN-06, 001-FS-04; AC-001 to AC-006, AC-008, AC-010, AC-016, AC-017
@@ -412,7 +412,7 @@ Error::LayoutUndecided(String)   // the text from report::undecided
 
 Order inside `init` (001-INI-08): name (from `--name`, else `root.file_name()`, `NoName` for `/`) → `files::ensure_absent` → `files::walk` → `detect::analyze` → layout (decision, detection, nothing to decide, or `LayoutUndecided`) → `manifest::render` → build the report → `files::create_manifest` → `report::write("Created .vegapunk/project.toml\n\n" + text)` or the JSON alone → on a write error, `Created::undo`, returning `Output` or `LeftBehind`.
 
-- [ ] **Step 1: Write the failing tests.** In `src/project.rs` (tempdir, injected writers):
+- [x] **Step 1: Write the failing tests.** In `src/project.rs` (tempdir, injected writers):
 
 ```rust
 ini_06_failed_report_write_removes_everything:  writer fails after 10 bytes -> Err(Output), root empty       (AC-017)
@@ -439,22 +439,22 @@ ini_06_read_only_directory_fails_with_3_and_leaves_nothing: chmod 555 (skip as r
 ini_06_full_stdout_leaves_nothing_behind:  #[cfg(target_os = "linux")] stdout = /dev/full -> exit 3, no .vegapunk
 ```
 
-- [ ] **Step 2: Run** `cargo test --locked` — expected: the new tests fail.
-- [ ] **Step 3: Implement** `init` in the order above and the `init` subcommand: `--name` with `value_parser!(OsString)`, `--layout` with `PossibleValuesParser::new(["single", "monorepo"])`, `--json`.
-- [ ] **Step 4: Run** `cargo test --locked` — expected: PASS. Then `scripts/check`.
-- [ ] **Step 5: Commit** (once authorized): `Add vegapunk init`.
+- [x] **Step 2: Run** `cargo test --locked` — expected: the new tests fail.
+- [x] **Step 3: Implement** `init` in the order above and the `init` subcommand: `--name` with `value_parser!(OsString)`, `--layout` with `PossibleValuesParser::new(["single", "monorepo"])`, `--json`.
+- [x] **Step 4: Run** `cargo test --locked` — expected: PASS. Then `scripts/check`.
+- [x] **Step 5: Commit** (once authorized): `Add vegapunk init`.
 
 **Done when:** the tests above pass, and each AC listed under **Covers** maps to a named test.
 
 ### Task 8 · PM-008 · Argument hardening
 
-- **Status:** Not started
+- **Status:** Done (commit `0025194`; evidence in review.md)
 - **Depends on:** PM-006
 - **Size:** S
 - **Covers:** 001-CLI-01 (help surface), 001-CLI-05; AC-015
 - **Deliverables:** the escaped re-parse in `src/cli.rs` (D-08); updates to `tests/cli.rs`.
 
-- [ ] **Step 1: Write the failing tests** in `tests/cli.rs`:
+- [x] **Step 1: Write the failing tests** in `tests/cli.rs`:
 
 ```rust
 s001_cli_05_newline_cannot_forge_a_line:    run(["--help=\nerror: forged"]) -> exit 2; no stderr line starts with "error: forged"; stderr contains "\\n"
@@ -468,44 +468,44 @@ s001_cli_01_help_after_invalid_name:         ["init", "--name", " x", "--help"] 
 
 In the property test `rob_01_rob_03_cli_05_arbitrary_arguments`, add `prop_assume!` that no argument equals `init` or `project`, since those commands now have side effects or need a manifest.
 
-- [ ] **Step 2: Run** `cargo test --locked --test cli` — expected: the new tests fail.
-- [ ] **Step 3: Implement** in `cli::execute`: on a parse error, if any argument contains a control character, re-parse arguments escaped with `escape_default` per control character; use the second error when its `kind()` matches the first, else `command().error(kind, format!("invalid arguments: {}", escaped args joined by spaces))`. Keep the newline and tab exception in `escape_controls`: it applies to clap's rendered text, whose own line breaks must stay, and user input now reaches it already escaped.
-- [ ] **Step 4: Run** `cargo test --locked` — expected: PASS. Then `scripts/check`.
-- [ ] **Step 5: Commit** (once authorized): `Escape every control character in argument errors`.
+- [x] **Step 2: Run** `cargo test --locked --test cli` — expected: the new tests fail.
+- [x] **Step 3: Implement** in `cli::execute`: on a parse error, if any argument contains a control character, re-parse arguments escaped with `escape_default` per control character; use the second error when its `kind()` matches the first, else `command().error(kind, format!("invalid arguments: {}", escaped args joined by spaces))`. Keep the newline and tab exception in `escape_controls`: it applies to clap's rendered text, whose own line breaks must stay, and user input now reaches it already escaped.
+- [x] **Step 4: Run** `cargo test --locked` — expected: PASS. Then `scripts/check`.
+- [x] **Step 5: Commit** (once authorized): `Escape every control character in argument errors`.
 
 **Done when:** AC-015 passes and no Spec 000 test was deleted without a replacement named for the requirement it still verifies.
 
 ### Task 9 · PM-009 · Documentation
 
-- **Status:** Not started
+- **Status:** Done (commit `6f24a17`; evidence in review.md)
 - **Depends on:** PM-007, PM-008
 - **Size:** S
 - **Covers:** 001-DOC-01 to 001-DOC-05; AC-014
 - **Deliverables:** as in plan D-13: `docs/cli.md` (both commands, options, text and JSON output with the key list of D-11, exit codes with examples, the removed newline limitation, `init` partial-stdout note), `docs/security.md` (boundary crossed, its controls, the concurrency assumption, the lint), `docs/architecture.md` (modules as current; the two settled decisions leave the open list), `docs/roadmap.md` (Goals 002 and 004, release pipeline), `docs/adr/README.md` (ADR-004 row), `AGENTS.md` (map), `README.md` (help transcript from the built binary), `docs/project.md` completed.
 
-- [ ] **Step 1: Write** each change. Regenerate the README transcript with `cargo run --locked -q -- --help`.
-- [ ] **Step 2: Audit:** for each sentence in the changed documents that describes behavior, find the test or code that backs it; list unbacked ones and fix the text. Run `scripts/check`, and check that every relative Markdown link resolves (a short script, not committed).
-- [ ] **Step 3: Commit** (once authorized): `Document the project manifest and its commands`.
+- [x] **Step 1: Write** each change. Regenerate the README transcript with `cargo run --locked -q -- --help`.
+- [x] **Step 2: Audit:** for each sentence in the changed documents that describes behavior, find the test or code that backs it; list unbacked ones and fix the text. Run `scripts/check`, and check that every relative Markdown link resolves (a short script, not committed).
+- [x] **Step 3: Commit** (once authorized): `Document the project manifest and its commands`.
 
 **Done when:** AC-014 holds and is recorded in `review.md` with the audit list.
 
 ### Task 10 · PM-010 · Dogfooding
 
-- **Status:** Not started
+- **Status:** Done (commit `0c86c5b`; evidence in review.md)
 - **Depends on:** PM-007
 - **Size:** S
 - **Covers:** AC-012
 - **Deliverables:** `.vegapunk/project.toml` at the repository root.
 
-- [ ] **Step 1:** Run `cargo run --locked -q -- init` at the repository root. Expected: exit 0, `Layout:    single, detected from Cargo.toml`, component `.` with Rust and no other component. If anything else appears, stop and report it: it is either a detection defect or a stray fixture.
-- [ ] **Step 2:** Run `cargo run --locked -q -- project --json` and record the output in `review.md`.
-- [ ] **Step 3: Commit** (once authorized): `Add Vegapunk's own project manifest`.
+- [x] **Step 1:** Run `cargo run --locked -q -- init` at the repository root. Expected: exit 0, `Layout:    single, detected from Cargo.toml`, component `.` with Rust and no other component. If anything else appears, stop and report it: it is either a detection defect or a stray fixture.
+- [x] **Step 2:** Run `cargo run --locked -q -- project --json` and record the output in `review.md`.
+- [x] **Step 3: Commit** (once authorized): `Add Vegapunk's own project manifest`.
 
 **Done when:** the manifest is in the tree and `vegapunk project` succeeds on the repository in CI-equivalent conditions (`scripts/check` passes).
 
 ### Task 11 · PM-011 · Close-out
 
-- **Status:** Not started
+- **Status:** In progress
 - **Depends on:** PM-009, PM-010
 - **Size:** M
 - **Covers:** AC-013, AC-018; the definition of done

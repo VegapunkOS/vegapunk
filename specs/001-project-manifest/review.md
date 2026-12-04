@@ -94,3 +94,49 @@ On 2026-12-04, `cargo run --locked -q -- init` at the repository root exited 0 a
   }
 }
 ```
+
+## 4. Decisions made during implementation
+
+The author executed the tasks in one session and recorded each deviation from `tasks.md` or `plan.md` as it was made. Each is listed with what it costs if it is wrong.
+
+| Task | Decision | Cost if wrong |
+|---|---|---|
+| Before 1 | `escape` lives in `src/text.rs`, shared by the domain and interface modules, instead of `report::escape`: the manifest diagnostics (task 1) need it before the report exists (task 5). | One function moves. |
+| 1 | `render` writes the keys in code and only the name through `toml::Value::String`'s `Display`, instead of `toml::to_string` of a struct, whose `Result` cannot fail here but would need an unwrap or a silent fallback. Escaping is still the `toml` crate's. | One function. |
+| 3 | `tests/supply_chain.rs` gets no `disallowed_methods` allowance: it calls no `std::fs` function. | One line when it starts using files. |
+| 3 | A root `Cargo.toml` or `package.json` that cannot be opened or read is gap kind `unreadable`. | A new gap kind in a 0.x JSON format. |
+| 4 | No test injects a failure between `create_dir` and the rename: the standard library offers no seam without a test-only hook. Clean-up is tested through `Created::undo` and, in task 7, through a failing report writer. | A defect in `create_manifest`'s internal error path would show only in review. |
+| 5 | The plan's sample report listed components unsorted; the sorting rule in the same section wins, and the sample was corrected. | None. |
+| 5 | "(+N more)" applies to any technology with several evidence files, not only pattern markers. JSON still lists them all. | One condition. |
+| 5 | Report wording settled here: `single, recorded in .vegapunk/project.toml`, `Components: none detected`, the four gap lines, and `Found so far:` in the incomplete-layout message. | Wording changes before v0.1. |
+| 5 | Tests read JSON through `Value::pointer`: clippy's indexing lint applies to tests, and relaxing it would weaken a gate. | None. |
+| 6 | Spec 000's `cli_04_usage_error_has_the_documented_layout` now expects `Usage: vegapunk [COMMAND]`, the usage line clap prints once commands exist. | A documented usage line changes. |
+| 7 | `Created::keep` consumes the creation handle explicitly on success. AC-016 is covered by unit tests of the check order in `src/project.rs`. | The order is tested below the command line only. |
+| 8 | The fallback message of `escaped_diagnostic` (the escaped parse reports a different kind of error) has no test: no argument was found that makes the two parses differ. It stays as a guard. | An untested branch. |
+| 8 | `cli_06_tabs_in_arguments_are_kept_in_errors` was replaced by `s001_cli_05_tabs_are_escaped`: 001-CLI-05 removes the tab exception, and the new test still verifies 000-CLI-06's escaping. | None. |
+| 9 | The README gains a short `init` example beyond the help transcript. | One README section. |
+
+## 5. Acceptance criteria
+
+Status as of commit `0c86c5b`, before the code review. "Pass" means the named tests passed in `scripts/check` (exit code 0, 178 tests) on macOS arm64; Linux-only tests run only in CI, which has not run for this branch.
+
+| AC | Status | Evidence |
+|---|---|---|
+| AC-001 | Pass | `ini_01_empty_directory` |
+| AC-002 | Pass | `ini_03_single_rust_project` |
+| AC-003 | Pass | `ini_03_pnpm_monorepo` (both runs) |
+| AC-004 | Pass | `ini_03_ambiguous_then_answered` |
+| AC-005 | Pass | `ini_04_second_init_changes_nothing` |
+| AC-006 | Pass | `prj_01_project_matches_init_report`, `prj_01_reports_and_changes_nothing`, `prj_03_json_is_one_object` |
+| AC-007 | Pass | `prj_04_no_manifest_suggests_init`, `prj_05_invalid_manifests`, `prj_05_wrong_file_types_are_refused_without_waiting` |
+| AC-008 | Pass | `man_06_det_06_creation_order`; property test `det_06_creation_order_does_not_change_the_listing` |
+| AC-009 | Pass | `fs_01_det_01_hostile_trees`, whose unreadable-directory part ran (not as root); `fs_02_non_utf8_names_are_shown_lossily_in_byte_order` is Linux-only and has not run yet |
+| AC-010 | Pass | `det_05_entry_limit` (100,001 files) |
+| AC-011 | Pass | `man_01_arbitrary_bytes_never_panic`, `fs_03_arbitrary_manifest_bytes`, `det_06_creation_order_does_not_change_the_listing`, `det_06_order_of_the_listing_does_not_matter` |
+| AC-012 | Pass | Section 3 |
+| AC-013 | Partial | `scripts/check` and `scripts/check --offline` exit 0 locally. CI waits until the maintainer authorizes pushing the branch. |
+| AC-014 | Pass | Section 2 |
+| AC-015 | Pass | `s001_cli_05_newline_cannot_forge_a_line`, `s001_cli_05_newline_in_layout_is_escaped`; both commands also run by hand on the release binary, exit code 2, `\n` shown escaped |
+| AC-016 | Pass | `ini_08_name_is_checked_before_existing_dir`, `ini_08_existing_dir_is_checked_before_layout` |
+| AC-017 | Pass | `ini_06_failed_report_write_removes_everything`, `ini_06_failed_flush_removes_everything`; `ini_06_full_stdout_leaves_nothing_behind` is Linux-only and has not run yet |
+| AC-018 | Open | Evaluations, the code review, and the maintainer's decision on ADR-004 follow. |
