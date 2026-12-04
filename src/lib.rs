@@ -4,6 +4,7 @@
 //! streams to [`cli::run`] and turns the returned [`Status`] into an exit code.
 
 pub mod cli;
+pub mod detect;
 pub mod error;
 pub mod manifest;
 pub mod text;
