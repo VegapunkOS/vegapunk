@@ -6,6 +6,7 @@
 pub mod cli;
 pub mod detect;
 pub mod error;
+pub mod files;
 pub mod manifest;
 pub mod text;
 

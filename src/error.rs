@@ -42,6 +42,15 @@ pub enum Error {
     Usage(clap::Error),
     /// The command's output could not be written to standard output.
     Output(io::Error),
+    /// A filesystem operation failed.
+    Io {
+        /// What Vegapunk was doing, as a verb: "list", "read", "create".
+        action: &'static str,
+        /// What it was doing it to, for people to read.
+        path: String,
+        /// The cause.
+        source: io::Error,
+    },
 }
 
 impl Error {
@@ -50,7 +59,7 @@ impl Error {
     pub const fn status(&self) -> Status {
         match self {
             Self::Usage(_) => Status::Usage,
-            Self::Output(_) => Status::Runtime,
+            Self::Output(_) | Self::Io { .. } => Status::Runtime,
         }
     }
 }
@@ -64,6 +73,11 @@ impl fmt::Display for Error {
             // characters in it are escaped (000-CLI-06).
             Self::Usage(error) => f.write_str(&escape_controls(&error.render().to_string())),
             Self::Output(error) => writeln!(f, "error: could not write output: {error}"),
+            Self::Io {
+                action,
+                path,
+                source,
+            } => writeln!(f, "error: could not {action} {path}: {source}"),
         }
     }
 }
@@ -86,7 +100,7 @@ impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Usage(error) => Some(error),
-            Self::Output(error) => Some(error),
+            Self::Output(error) | Self::Io { source: error, .. } => Some(error),
         }
     }
 }
@@ -123,6 +137,22 @@ mod tests {
             error.to_string(),
             "error: could not write output: disk full\n"
         );
+    }
+
+    #[test]
+    fn det_05_io_error_names_the_action_and_the_path() {
+        let error = Error::Io {
+            action: "list",
+            path: "the project directory".to_owned(),
+            source: io::Error::other("permission denied"),
+        };
+        assert_eq!(error.status(), Status::Runtime);
+        assert_eq!(
+            error.to_string(),
+            "error: could not list the project directory: permission denied\n"
+        );
+        let source = std::error::Error::source(&error).expect("a source");
+        assert!(source.downcast_ref::<io::Error>().is_some());
     }
 
     #[test]

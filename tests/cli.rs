@@ -5,9 +5,10 @@
 //! empty environment (000-ROB-04); see `vegapunk()` for the one variable kept
 //! under coverage tools, and the color test for the variables it adds.
 
-// These tests start the binary under test; the ban on starting processes
-// (clippy.toml) applies to Vegapunk itself, not to its tests.
-#![allow(clippy::disallowed_types)]
+// These tests start the binary under test and prepare its working directory.
+// The bans on starting processes and on file access (clippy.toml) apply to
+// Vegapunk itself, not to its tests.
+#![allow(clippy::disallowed_types, clippy::disallowed_methods)]
 
 use std::ffi::OsString;
 use std::process::{Command, Output};
