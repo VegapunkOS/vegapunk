@@ -2,14 +2,100 @@
 //! (Spec 001), coordinating the manifest, the filesystem, detection, and the
 //! report.
 
+use std::ffi::OsString;
 use std::io::Write;
 use std::path::Path;
 
-use crate::detect;
+use crate::detect::{self, Detected};
 use crate::error::Error;
 use crate::files;
-use crate::manifest;
+use crate::manifest::{self, Layout, Manifest, NameProblem};
 use crate::report::{self, Report};
+use crate::text::escape;
+
+/// What `vegapunk init` was asked for.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct InitOptions {
+    /// `--name`, if given.
+    pub name: Option<OsString>,
+    /// `--layout`, if given.
+    pub layout: Option<Layout>,
+    /// `--json`.
+    pub json: bool,
+}
+
+/// `vegapunk init`: creates `.vegapunk/project.toml` and prints the report
+/// (001-INI-01 to 001-INI-08). All or nothing: on any failure it detects,
+/// nothing is left behind, or the error names what is.
+///
+/// # Errors
+///
+/// In the order of 001-INI-08: an invalid name, an existing `.vegapunk`, a
+/// project directory that cannot be listed, an undecided layout; then a failed
+/// creation or a failed write of the report.
+pub fn init(root: &Path, options: &InitOptions, stdout: &mut dyn Write) -> Result<(), Error> {
+    let name = project_name(root, options.name.as_ref())?;
+    files::ensure_absent(root)?;
+    let detection = detect::analyze(&files::walk(root, &files::LIMITS)?);
+    if options.layout.is_none() && matches!(detection.layout, Detected::Ambiguous(_)) {
+        let repeated = options.name.as_ref().map(|_| name.as_str());
+        return Err(Error::LayoutUndecided(report::undecided(
+            &detection,
+            repeated,
+            options.json,
+        )));
+    }
+    let contents = manifest::render(&Manifest {
+        name: name.clone(),
+        layout: options.layout,
+    });
+    let report = Report {
+        name: &name,
+        layout: report::layout_view(options.layout, &detection),
+        detection: &detection,
+    };
+    let output = if options.json {
+        report::json(&report)
+    } else {
+        format!("Created {}\n\n{}", manifest::PATH, report::text(&report))
+    };
+    let created = files::create_manifest(root, contents.as_bytes())?;
+    match report::write(stdout, &output) {
+        Ok(()) => {
+            created.keep();
+            Ok(())
+        }
+        Err(cause) => Err(match created.undo() {
+            Ok(()) => cause,
+            Err(left) => Error::LeftBehind {
+                cause: Box::new(cause),
+                left,
+            },
+        }),
+    }
+}
+
+/// The name from `--name`, or else the directory's name (001-INI-02).
+fn project_name(root: &Path, given: Option<&OsString>) -> Result<String, Error> {
+    let invalid = |shown: String, problem| Error::InvalidName {
+        shown: escape(&shown),
+        problem,
+    };
+    let candidate = match given {
+        Some(name) => name.as_os_str(),
+        None => root
+            .file_name()
+            .ok_or_else(|| invalid(root.display().to_string(), NameProblem::NoName))?,
+    };
+    let name = candidate.to_str().ok_or_else(|| {
+        invalid(
+            candidate.to_string_lossy().into_owned(),
+            NameProblem::NotUtf8,
+        )
+    })?;
+    manifest::validate_name(name).map_err(|problem| invalid(name.to_owned(), problem))?;
+    Ok(name.to_owned())
+}
 
 /// `vegapunk project`: reads and validates the manifest, runs detection, and
 /// prints the report. Changes nothing (001-PRJ-01).
@@ -33,4 +119,182 @@ pub fn show(root: &Path, json: bool, stdout: &mut dyn Write) -> Result<(), Error
         report::text(&report)
     };
     report::write(stdout, &output)
+}
+
+#[cfg(test)]
+#[allow(clippy::disallowed_methods, clippy::disallowed_types)]
+mod tests {
+    use std::fs;
+    use std::io;
+
+    use super::*;
+    use crate::manifest::Layout;
+
+    /// Accepts `remaining` bytes, then fails every write.
+    struct FailsAfter(usize);
+
+    impl Write for FailsAfter {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            if self.0 == 0 {
+                return Err(io::ErrorKind::StorageFull.into());
+            }
+            let accepted = buf.len().min(self.0);
+            self.0 -= accepted;
+            Ok(accepted)
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// Accepts everything, then fails to flush.
+    struct FailsOnFlush;
+
+    impl Write for FailsOnFlush {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Err(io::ErrorKind::StorageFull.into())
+        }
+    }
+
+    struct BrokenPipe;
+
+    impl Write for BrokenPipe {
+        fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+            Err(io::ErrorKind::BrokenPipe.into())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Err(io::ErrorKind::BrokenPipe.into())
+        }
+    }
+
+    fn named(name: &str) -> InitOptions {
+        InitOptions {
+            name: Some(name.into()),
+            layout: None,
+            json: false,
+        }
+    }
+
+    fn entries(root: &Path) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(root)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    fn project(root: &Path) {
+        fs::write(root.join("Cargo.toml"), "[package]\n").unwrap();
+    }
+
+    #[test]
+    fn ini_06_failed_report_write_removes_everything() {
+        let dir = tempfile::tempdir().unwrap();
+        project(dir.path());
+        let error = init(dir.path(), &named("acme"), &mut FailsAfter(10)).unwrap_err();
+        assert!(matches!(error, Error::Output(_)), "{error:?}");
+        assert_eq!(entries(dir.path()), ["Cargo.toml"]);
+    }
+
+    #[test]
+    fn ini_06_failed_flush_removes_everything() {
+        let dir = tempfile::tempdir().unwrap();
+        project(dir.path());
+        let error = init(dir.path(), &named("acme"), &mut FailsOnFlush).unwrap_err();
+        assert!(matches!(error, Error::Output(_)), "{error:?}");
+        assert_eq!(entries(dir.path()), ["Cargo.toml"]);
+    }
+
+    #[test]
+    fn ini_06_broken_pipe_keeps_the_manifest() {
+        let dir = tempfile::tempdir().unwrap();
+        project(dir.path());
+        init(dir.path(), &named("acme"), &mut BrokenPipe).unwrap();
+        assert_eq!(
+            fs::read_to_string(dir.path().join(".vegapunk/project.toml")).unwrap(),
+            manifest::render(&manifest::Manifest {
+                name: "acme".to_owned(),
+                layout: None,
+            })
+        );
+    }
+
+    #[test]
+    fn ini_08_name_is_checked_before_existing_dir() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir(dir.path().join(".vegapunk")).unwrap();
+        let error = init(dir.path(), &named(" x"), &mut Vec::new()).unwrap_err();
+        assert!(matches!(error, Error::InvalidName { .. }), "{error:?}");
+    }
+
+    #[test]
+    fn ini_08_existing_dir_is_checked_before_layout() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir(dir.path().join(".vegapunk")).unwrap();
+        fs::create_dir(dir.path().join("a")).unwrap();
+        fs::write(dir.path().join("pyproject.toml"), "").unwrap();
+        fs::write(dir.path().join("a/package.json"), "{}").unwrap();
+        let error = init(dir.path(), &named("acme"), &mut Vec::new()).unwrap_err();
+        assert!(matches!(error, Error::AlreadyExists), "{error:?}");
+    }
+
+    #[test]
+    fn ini_08_unlistable_directory_is_checked_before_layout() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("missing");
+        let error = init(&missing, &named("acme"), &mut Vec::new()).unwrap_err();
+        assert!(
+            matches!(error, Error::Io { action: "list", .. }),
+            "{error:?}"
+        );
+    }
+
+    #[test]
+    fn ini_02_name_comes_from_the_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("Mi proyecto");
+        fs::create_dir(&root).unwrap();
+        let options = InitOptions {
+            name: None,
+            layout: Some(Layout::Single),
+            json: false,
+        };
+        init(&root, &options, &mut Vec::new()).unwrap();
+        let written = fs::read_to_string(root.join(".vegapunk/project.toml")).unwrap();
+        assert!(
+            written.contains("name = \"Mi proyecto\"\nlayout = \"single\"\n"),
+            "{written}"
+        );
+    }
+
+    #[test]
+    fn ini_02_root_directory_has_no_name() {
+        let error = init(
+            Path::new("/"),
+            &InitOptions {
+                name: None,
+                layout: None,
+                json: false,
+            },
+            &mut Vec::new(),
+        )
+        .unwrap_err();
+        assert!(
+            matches!(
+                error,
+                Error::InvalidName {
+                    problem: manifest::NameProblem::NoName,
+                    ..
+                }
+            ),
+            "{error:?}"
+        );
+    }
 }

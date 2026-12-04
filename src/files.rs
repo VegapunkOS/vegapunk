@@ -188,6 +188,11 @@ fn sync_directory(directory: &Path) -> std::io::Result<()> {
 }
 
 impl Created {
+    /// Keeps the manifest: `init` succeeded.
+    pub fn keep(self) {
+        let _ = self;
+    }
+
     /// Removes the manifest and the `.vegapunk` directory, never recursively
     /// (001-FS-04).
     ///

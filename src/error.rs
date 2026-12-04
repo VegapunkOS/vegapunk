@@ -6,7 +6,7 @@
 use std::fmt;
 use std::io;
 
-use crate::manifest::{self, Invalid};
+use crate::manifest::{self, Invalid, NameProblem};
 
 /// How a Vegapunk invocation ended. Each variant maps to one exit code.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,6 +53,16 @@ pub enum Error {
         /// The cause.
         source: io::Error,
     },
+    /// The project name from `--name` or the directory breaks 001-MAN-03 (001-INI-02).
+    InvalidName {
+        /// The name, escaped for display.
+        shown: String,
+        /// What is wrong with it.
+        problem: NameProblem,
+    },
+    /// Detection cannot decide the layout and `--layout` was not given
+    /// (001-INI-03). Holds the full message, from `report::undecided`.
+    LayoutUndecided(String),
     /// `init` found something named `.vegapunk` (001-INI-04).
     AlreadyExists,
     /// There is no manifest in the project directory (001-PRJ-04).
@@ -82,7 +92,7 @@ impl Error {
     #[must_use]
     pub const fn status(&self) -> Status {
         match self {
-            Self::Usage(_) => Status::Usage,
+            Self::Usage(_) | Self::InvalidName { .. } | Self::LayoutUndecided(_) => Status::Usage,
             Self::Output(_)
             | Self::Io { .. }
             | Self::AlreadyExists
@@ -108,6 +118,13 @@ impl fmt::Display for Error {
                 path,
                 source,
             } => writeln!(f, "error: could not {action} {path}: {source}"),
+            Self::InvalidName { shown, problem } => write!(
+                f,
+                "error: cannot use '{shown}' as the project name: {}\n\
+                 Choose a name with --name, for example: vegapunk init --name my-project\n",
+                problem.describe()
+            ),
+            Self::LayoutUndecided(message) => f.write_str(message),
             Self::AlreadyExists => f.write_str(
                 "error: .vegapunk already exists, so init changed nothing\n\
                  If an earlier vegapunk init was interrupted, remove .vegapunk and run it again.\n",
@@ -164,7 +181,9 @@ impl std::error::Error for Error {
             Self::Usage(error) => Some(error),
             Self::Output(error) | Self::Io { source: error, .. } => Some(error),
             Self::LeftBehind { cause, .. } => Some(cause.as_ref()),
-            Self::AlreadyExists
+            Self::InvalidName { .. }
+            | Self::LayoutUndecided(_)
+            | Self::AlreadyExists
             | Self::NoManifest
             | Self::InvalidManifest(_)
             | Self::WrongFileType { .. } => None,
@@ -220,6 +239,27 @@ mod tests {
         );
         let source = std::error::Error::source(&error).expect("a source");
         assert!(source.downcast_ref::<io::Error>().is_some());
+    }
+
+    #[test]
+    fn ini_02_invalid_name_suggests_the_option() {
+        let error = Error::InvalidName {
+            shown: " x".to_owned(),
+            problem: NameProblem::SurroundingWhitespace,
+        };
+        assert_eq!(error.status(), Status::Usage);
+        assert_eq!(
+            error.to_string(),
+            "error: cannot use ' x' as the project name: it starts or ends with whitespace\n\
+             Choose a name with --name, for example: vegapunk init --name my-project\n"
+        );
+    }
+
+    #[test]
+    fn ini_03_undecided_layout_is_a_usage_error() {
+        let error = Error::LayoutUndecided("error: cannot tell\n".to_owned());
+        assert_eq!(error.status(), Status::Usage);
+        assert_eq!(error.to_string(), "error: cannot tell\n");
     }
 
     #[test]

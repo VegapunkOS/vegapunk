@@ -280,18 +280,28 @@ fn prj_05_wrong_file_types_are_refused_without_waiting() {
 }
 
 #[test]
-fn s001_cli_01_help_lists_the_project_command() {
+fn s001_cli_01_help_lists_both_commands() {
     let dir = tempfile::tempdir().unwrap();
     let help = run_in(dir.path(), &["--help"]);
     assert_eq!(help.status.code(), Some(0));
-    assert!(
-        text(&help.stdout).contains("\n  project "),
-        "{}",
-        text(&help.stdout)
-    );
-    let command_help = run_in(dir.path(), &["project", "--help"]);
-    assert_eq!(command_help.status.code(), Some(0));
-    assert!(text(&command_help.stdout).contains("--json"));
+    let stdout = text(&help.stdout);
+    assert!(stdout.contains("\n  init "), "{stdout}");
+    assert!(stdout.contains("\n  project "), "{stdout}");
+    let project_help = run_in(dir.path(), &["project", "--help"]);
+    assert_eq!(project_help.status.code(), Some(0));
+    assert!(text(&project_help.stdout).contains("--json"));
+    let init_help = run_in(dir.path(), &["init", "--help"]);
+    assert_eq!(init_help.status.code(), Some(0));
+    let stdout = text(&init_help.stdout);
+    for option in [
+        "--name <NAME>",
+        "--layout <LAYOUT>",
+        "--json",
+        "single",
+        "monorepo",
+    ] {
+        assert!(stdout.contains(option), "{option}: {stdout}");
+    }
 }
 
 #[test]
@@ -358,6 +368,375 @@ fn fs_02_non_utf8_names_are_shown_lossily_in_byte_order() {
         value.pointer("/components/1/path"),
         Some(&"x\u{fffd}".into())
     );
+}
+
+/// A directory named `name` inside a temporary directory, so that the
+/// default project name is predictable.
+fn named_dir(name: &str) -> (tempfile::TempDir, PathBuf) {
+    let parent = tempfile::tempdir().expect("a temporary directory");
+    let dir = parent.path().join(name);
+    fs::create_dir(&dir).expect("a directory");
+    (parent, dir)
+}
+
+fn manifest_of(dir: &Path) -> String {
+    fs::read_to_string(dir.join(".vegapunk/project.toml")).expect("a manifest")
+}
+
+fn rendered(name: &str, layout: Option<vegapunk::manifest::Layout>) -> String {
+    vegapunk::manifest::render(&vegapunk::manifest::Manifest {
+        name: name.to_owned(),
+        layout,
+    })
+}
+
+fn assert_success(output: &Output) {
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "stdout: {}\nstderr: {}",
+        text(&output.stdout),
+        text(&output.stderr)
+    );
+    assert!(output.stderr.is_empty(), "stderr: {}", text(&output.stderr));
+}
+
+fn assert_usage_error_without_changes(output: &Output, dir: &Path, before: &[(PathBuf, Vec<u8>)]) {
+    assert_eq!(
+        output.status.code(),
+        Some(2),
+        "stderr: {}",
+        text(&output.stderr)
+    );
+    assert!(output.stdout.is_empty(), "stdout: {}", text(&output.stdout));
+    assert_eq!(snapshot(dir), before);
+}
+
+#[test]
+fn ini_01_empty_directory() {
+    let (_parent, dir) = named_dir("acme");
+    let output = run_in(&dir, &["init"]);
+    assert_success(&output);
+    assert_eq!(manifest_of(&dir), rendered("acme", None));
+    let stdout = text(&output.stdout);
+    assert!(
+        stdout.starts_with("Created .vegapunk/project.toml\n\nProject:   acme\n"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("\nLayout:    undecided: no projects found yet, nothing to decide\n"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("\nComponents: none detected\n"), "{stdout}");
+
+    let (_parent, dir) = named_dir("acme");
+    tree(&dir, &[("Dockerfile", "FROM scratch\n")]);
+    let output = run_in(&dir, &["init"]);
+    assert_success(&output);
+    assert_eq!(manifest_of(&dir), rendered("acme", None));
+    assert!(
+        text(&output.stdout).contains("\n  .   Containers   Dockerfile\n"),
+        "{}",
+        text(&output.stdout)
+    );
+}
+
+#[test]
+fn ini_02_invalid_directory_name_needs_name() {
+    let (_parent, dir) = named_dir(" lead");
+    let before = snapshot(&dir);
+    let output = run_in(&dir, &["init"]);
+    assert_usage_error_without_changes(&output, &dir, &before);
+    let stderr = text(&output.stderr);
+    assert!(
+        stderr.starts_with(
+            "error: cannot use ' lead' as the project name: it starts or ends with whitespace\n"
+        ),
+        "{stderr}"
+    );
+    assert!(stderr.contains("--name"), "{stderr}");
+    assert_success(&run_in(&dir, &["init", "--name", "lead"]));
+    assert_eq!(manifest_of(&dir), rendered("lead", None));
+}
+
+#[test]
+fn ini_02_special_characters_in_name_round_trip() {
+    let dir = tempfile::tempdir().unwrap();
+    let name = "Acme \"Platform\" #1 \\ 'x'";
+    assert_success(&run_in(dir.path(), &["init", "--name", name]));
+    let output = run_in(dir.path(), &["project", "--json"]);
+    let value: serde_json::Value = serde_json::from_slice(&output.stdout).expect("JSON");
+    assert_eq!(value.pointer("/project/name"), Some(&name.into()));
+}
+
+#[test]
+fn ini_03_single_rust_project() {
+    let (_parent, dir) = named_dir("acme");
+    tree(
+        &dir,
+        &[
+            ("Cargo.toml", "[package]\nname = \"acme\"\n"),
+            ("src/main.rs", ""),
+        ],
+    );
+    let output = run_in(&dir, &["init"]);
+    assert_success(&output);
+    assert_eq!(manifest_of(&dir), rendered("acme", None));
+    let stdout = text(&output.stdout);
+    assert!(
+        stdout.contains("\nLayout:    single, detected from Cargo.toml\n"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("\n  .   Rust   Cargo.toml\n"), "{stdout}");
+}
+
+const PNPM: &[(&str, &str)] = &[
+    ("package.json", "{\"private\": true}"),
+    ("pnpm-workspace.yaml", "packages:\n  - packages/*\n"),
+    ("packages/a/package.json", "{}"),
+    ("packages/b/package.json", "{}"),
+];
+
+#[test]
+fn ini_03_pnpm_monorepo() {
+    let (_parent, dir) = named_dir("acme");
+    tree(&dir, PNPM);
+    let output = run_in(&dir, &["init", "--json"]);
+    assert_success(&output);
+    let value: serde_json::Value = serde_json::from_slice(&output.stdout).expect("JSON");
+    assert_eq!(value.pointer("/layout/value"), Some(&"monorepo".into()));
+    assert_eq!(value.pointer("/layout/source"), Some(&"detection".into()));
+    assert_eq!(
+        value.pointer("/layout/evidence"),
+        Some(&serde_json::json!(["pnpm-workspace.yaml"]))
+    );
+    let paths: Vec<&str> = value
+        .pointer("/components")
+        .and_then(serde_json::Value::as_array)
+        .expect("components")
+        .iter()
+        .filter_map(|component| {
+            component
+                .pointer("/path")
+                .and_then(serde_json::Value::as_str)
+        })
+        .collect();
+    assert_eq!(paths, [".", "packages/a", "packages/b"]);
+    for index in 0..3 {
+        assert_eq!(
+            value.pointer(&format!("/components/{index}/technologies/0/name")),
+            Some(&"Node.js".into())
+        );
+    }
+    assert_eq!(manifest_of(&dir), rendered("acme", None));
+
+    let (_parent, dir) = named_dir("acme");
+    tree(&dir, PNPM.get(..2).expect("two files"));
+    let before = snapshot(&dir);
+    let output = run_in(&dir, &["init"]);
+    assert_usage_error_without_changes(&output, &dir, &before);
+    assert!(
+        text(&output.stderr).contains("A workspace file is present (pnpm-workspace.yaml)"),
+        "{}",
+        text(&output.stderr)
+    );
+}
+
+#[test]
+fn ini_03_ambiguous_then_answered() {
+    let (_parent, dir) = named_dir("acme");
+    tree(
+        &dir,
+        &[("pyproject.toml", ""), ("frontend/package.json", "{}")],
+    );
+    let before = snapshot(&dir);
+    let output = run_in(&dir, &["init"]);
+    assert_usage_error_without_changes(&output, &dir, &before);
+    assert_eq!(
+        text(&output.stderr),
+        "error: cannot tell whether this directory is one project or a monorepo\n\
+         Projects were found in more than one directory, and no workspace file declares them:\n\
+         \x20 .          Python    pyproject.toml\n\
+         \x20 frontend   Node.js   frontend/package.json\n\
+         Answer with one of:\n\
+         \x20 vegapunk init --layout monorepo\n\
+         \x20 vegapunk init --layout single\n"
+    );
+    let output = run_in(&dir, &["init", "--layout", "monorepo"]);
+    assert_success(&output);
+    assert_eq!(
+        manifest_of(&dir),
+        rendered("acme", Some(vegapunk::manifest::Layout::Monorepo))
+    );
+    assert!(
+        text(&output.stdout)
+            .contains("\nLayout:    monorepo, recorded in .vegapunk/project.toml\n")
+    );
+}
+
+#[test]
+fn ini_03_suggestions_repeat_name_and_json() {
+    let dir = tempfile::tempdir().unwrap();
+    tree(dir.path(), &[("a/go.mod", ""), ("b/go.mod", "")]);
+    let output = run_in(dir.path(), &["init", "--json", "--name=-x"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stdout.is_empty());
+    assert!(
+        text(&output.stderr).contains("\n  vegapunk init --layout single --name='-x' --json\n"),
+        "{}",
+        text(&output.stderr)
+    );
+    // The suggested command, as a shell would pass it.
+    assert_success(&run_in(
+        dir.path(),
+        &["init", "--layout", "single", "--name=-x", "--json"],
+    ));
+    assert_eq!(
+        manifest_of(dir.path()),
+        rendered("-x", Some(vegapunk::manifest::Layout::Single))
+    );
+}
+
+#[test]
+fn ini_04_second_init_changes_nothing() {
+    let (_parent, dir) = named_dir("acme");
+    tree(&dir, &[("Cargo.toml", "")]);
+    assert_success(&run_in(&dir, &["init"]));
+    let before = snapshot(&dir);
+    let output = run_in(&dir, &["init", "--layout", "monorepo"]);
+    assert_runtime_error(&output);
+    assert!(text(&output.stderr).contains(".vegapunk already exists"));
+    assert_eq!(snapshot(&dir), before);
+}
+
+#[test]
+fn ini_07_json_prints_only_json() {
+    let (_parent, dir) = named_dir("acme");
+    tree(&dir, &[("Cargo.toml", "")]);
+    let output = run_in(&dir, &["init", "--json"]);
+    assert_success(&output);
+    assert!(!text(&output.stdout).contains("Created"));
+    let value: serde_json::Value = serde_json::from_slice(&output.stdout).expect("only JSON");
+    assert_eq!(value.pointer("/project/name"), Some(&"acme".into()));
+}
+
+#[test]
+fn prj_01_project_matches_init_report() {
+    let (_parent, dir) = named_dir("acme");
+    tree(&dir, PNPM);
+    let init = run_in(&dir, &["init"]);
+    assert_success(&init);
+    let before = snapshot(&dir);
+    let project = run_in(&dir, &["project"]);
+    assert_success(&project);
+    assert_eq!(
+        text(&init.stdout).strip_prefix("Created .vegapunk/project.toml\n\n"),
+        Some(text(&project.stdout).as_str())
+    );
+    let json = run_in(&dir, &["project", "--json"]);
+    assert_success(&json);
+    serde_json::from_slice::<serde_json::Value>(&json.stdout).expect("JSON");
+    assert_eq!(snapshot(&dir), before);
+}
+
+#[test]
+fn man_06_det_06_creation_order() {
+    let files: &[(&str, &str)] = &[
+        ("Cargo.toml", "[workspace]\nmembers = [\"crates/*\"]\n"),
+        ("crates/a/Cargo.toml", ""),
+        ("crates/b/Cargo.toml", ""),
+        ("web/package.json", "{}"),
+        ("web/tsconfig.json", "{}"),
+        ("infra/main.tf", ""),
+        ("infra/vars.tf", ""),
+    ];
+    let reversed: Vec<(&str, &str)> = files.iter().rev().copied().collect();
+    let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    tree(a.path(), files);
+    tree(b.path(), &reversed);
+    let run_all = |dir: &Path| {
+        [
+            run_in(dir, &["init", "--name", "acme"]),
+            run_in(dir, &["project"]),
+            run_in(dir, &["project", "--json"]),
+        ]
+    };
+    let (first, second) = (run_all(a.path()), run_all(b.path()));
+    for (one, other) in first.iter().zip(&second) {
+        assert_success(one);
+        assert_eq!(one.stdout, other.stdout);
+    }
+    assert_eq!(manifest_of(a.path()), manifest_of(b.path()));
+}
+
+#[test]
+fn det_05_entry_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    tree(dir.path(), &[("Cargo.toml", "")]);
+    let many = dir.path().join("many");
+    fs::create_dir(&many).unwrap();
+    for number in 0..100_001 {
+        fs::File::create(many.join(number.to_string())).unwrap();
+    }
+    let output = run_in(dir.path(), &["init"]);
+    assert_eq!(output.status.code(), Some(2), "{}", text(&output.stderr));
+    assert!(!dir.path().join(".vegapunk").exists());
+    assert!(
+        text(&output.stderr).contains("\n  stopped at 100,000 entries in: many\n"),
+        "{}",
+        text(&output.stderr)
+    );
+
+    let output = run_in(dir.path(), &["init", "--layout", "single"]);
+    assert_success(&output);
+    assert!(
+        text(&output.stdout)
+            .contains("\nDetection: incomplete\n  stopped at 100,000 entries in: many\n")
+    );
+    let output = run_in(dir.path(), &["project"]);
+    assert_success(&output);
+    assert!(text(&output.stdout).contains("\nDetection: incomplete\n"));
+}
+
+#[test]
+fn ini_06_read_only_directory_fails_with_3_and_leaves_nothing() {
+    let (_parent, dir) = named_dir("acme");
+    tree(&dir, &[("Cargo.toml", "")]);
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o555)).unwrap();
+    let writable = fs::create_dir(dir.join("probe")).is_ok();
+    let before = snapshot(&dir);
+    let output = run_in(&dir, &["init"]);
+    let after = snapshot(&dir);
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+    if writable {
+        eprintln!("skipped: permissions do not stop this user (root?)");
+        return;
+    }
+    assert_runtime_error(&output);
+    assert!(
+        text(&output.stderr).contains("could not create .vegapunk"),
+        "{}",
+        text(&output.stderr)
+    );
+    assert_eq!(after, before);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn ini_06_full_stdout_leaves_nothing_behind() {
+    let (_parent, dir) = named_dir("acme");
+    tree(&dir, &[("Cargo.toml", "")]);
+    let full = fs::OpenOptions::new()
+        .write(true)
+        .open("/dev/full")
+        .expect("/dev/full");
+    let output = vegapunk_in(&dir)
+        .arg("init")
+        .stdout(full)
+        .output()
+        .expect("the binary should start");
+    assert_eq!(output.status.code(), Some(3), "{}", text(&output.stderr));
+    assert!(!dir.join(".vegapunk").exists());
 }
 
 proptest! {

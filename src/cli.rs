@@ -8,7 +8,9 @@ use clap::error::ErrorKind;
 use clap::{Arg, ArgAction, ArgMatches, Command};
 
 use crate::error::{Error, Status};
-use crate::{project, report};
+use crate::manifest::Layout;
+use crate::project::{self, InitOptions};
+use crate::report;
 
 /// The command-line definition (docs/cli.md).
 fn command() -> Command {
@@ -18,6 +20,25 @@ fn command() -> Command {
         .about("Vegapunk OS\nEngineering control plane for agentic software development")
         .arg_required_else_help(true)
         .disable_help_subcommand(true)
+        .subcommand(
+            Command::new("init")
+                .about("Make the current directory a Vegapunk project")
+                .arg(
+                    Arg::new("name")
+                        .long("name")
+                        .value_name("NAME")
+                        .value_parser(clap::value_parser!(OsString))
+                        .help("The project name [default: the directory's name]"),
+                )
+                .arg(
+                    Arg::new("layout")
+                        .long("layout")
+                        .value_name("LAYOUT")
+                        .value_parser(["single", "monorepo"])
+                        .help("Record the layout instead of detecting it"),
+                )
+                .arg(json()),
+        )
         .subcommand(
             Command::new("project")
                 .about("Show the project in the current directory and what Vegapunk detects")
@@ -96,6 +117,18 @@ fn dispatch(
         })
     };
     match matches.subcommand() {
+        Some(("init", arguments)) => {
+            let options = InitOptions {
+                name: arguments.get_one::<OsString>("name").cloned(),
+                layout: match arguments.get_one::<String>("layout").map(String::as_str) {
+                    Some("single") => Some(Layout::Single),
+                    Some("monorepo") => Some(Layout::Monorepo),
+                    _ => None,
+                },
+                json: arguments.get_flag("json"),
+            };
+            project::init(&root()?, &options, stdout)
+        }
         Some(("project", arguments)) => project::show(&root()?, arguments.get_flag("json"), stdout),
         // Unreachable: `arg_required_else_help` rejects an invocation without
         // a command, and clap rejects unknown ones. It stays a usage error so
