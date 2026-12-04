@@ -1,7 +1,8 @@
 //! Command-line interface: argument parsing and dispatch.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::io::{self, Write};
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::PathBuf;
 
 use clap::error::ErrorKind;
@@ -11,6 +12,7 @@ use crate::error::{Error, Status};
 use crate::manifest::Layout;
 use crate::project::{self, InitOptions};
 use crate::report;
+use crate::text::escape;
 
 /// The command-line definition (docs/cli.md).
 fn command() -> Command {
@@ -90,7 +92,8 @@ where
     I: IntoIterator<Item = T>,
     T: Into<OsString> + Clone,
 {
-    match command().try_get_matches_from(args) {
+    let args: Vec<OsString> = args.into_iter().map(Into::into).collect();
+    match command().try_get_matches_from(&args) {
         Err(error)
             if matches!(
                 error.kind(),
@@ -99,9 +102,57 @@ where
         {
             report::write(stdout, &error.render().to_string())
         }
-        Err(error) => Err(Error::Usage(error)),
+        Err(error) => Err(Error::Usage(escaped_diagnostic(error, &args))),
         Ok(matches) => dispatch(&matches, current_dir, stdout),
     }
+}
+
+/// The error to show for a failed parse (001-CLI-05).
+///
+/// The parse of the arguments as given decides the outcome. Its rendered text
+/// cannot be escaped afterwards, because clap's own line breaks look like
+/// those of the arguments. So when an argument holds a control character, the
+/// arguments are parsed again with every control character escaped, and that
+/// text is shown if it reports the same kind of error. Otherwise a message of
+/// our own names the error kind and lists the escaped arguments.
+fn escaped_diagnostic(error: clap::Error, args: &[OsString]) -> clap::Error {
+    if !args.iter().any(|arg| has_control(arg)) {
+        return error;
+    }
+    let escaped: Vec<OsString> = args.iter().map(|arg| escape_arg(arg)).collect();
+    match command().try_get_matches_from(&escaped) {
+        Err(again) if again.kind() == error.kind() => again,
+        _ => {
+            let shown: Vec<String> = escaped
+                .iter()
+                .skip(1)
+                .map(|arg| arg.to_string_lossy().into_owned())
+                .collect();
+            command().error(
+                error.kind(),
+                format!("invalid arguments: {}", shown.join(" ")),
+            )
+        }
+    }
+}
+
+/// True if an argument holds a control character. Bytes that are not valid
+/// UTF-8 are never ASCII, so only the valid parts can hold one.
+fn has_control(arg: &OsStr) -> bool {
+    arg.as_bytes()
+        .utf8_chunks()
+        .any(|chunk| chunk.valid().chars().any(char::is_control))
+}
+
+/// Escapes every control character in an argument, keeping bytes that are
+/// not valid UTF-8 as they are.
+fn escape_arg(arg: &OsStr) -> OsString {
+    let mut bytes = Vec::with_capacity(arg.len());
+    for chunk in arg.as_bytes().utf8_chunks() {
+        bytes.extend_from_slice(escape(chunk.valid()).as_bytes());
+        bytes.extend_from_slice(chunk.invalid());
+    }
+    OsString::from_vec(bytes)
 }
 
 fn dispatch(
