@@ -3,7 +3,7 @@
 This document separates three things that are easy to confuse:
 
 1. **[Current implementation](#1-current-implementation):** what exists in the code today and is verified by tests.
-2. **[Proposed architecture](#2-proposed-architecture):** decisions written as ADRs but not yet accepted, and decisions not yet made.
+2. **[Architecture decisions](#2-architecture-decisions):** decisions written as ADRs, accepted or proposed, and decisions not yet made.
 3. **[Future capabilities](#3-future-capabilities):** what the roadmap plans. None of it is implemented.
 
 If this document and the code disagree, the code is right and this document has a defect.
@@ -40,15 +40,15 @@ Vegapunk is a single Rust binary, `vegapunk`, with no commands yet. It parses it
 
 `scripts/check` runs formatting, clippy with warnings as errors, tests, a release build, and the dependency policy. The CI workflow (`.github/workflows/ci.yml`) runs the same script on Linux x86_64 and macOS arm64, then installs the binary and runs it with an empty environment.
 
-## 2. Proposed architecture
+## 2. Architecture decisions
 
-These decisions are recorded but not accepted. Under the [ADR lifecycle](adr/README.md#lifecycle), only the specification that introduces a proposed ADR may depend on it, and that specification cannot close until the ADR is accepted, or rejected and the specification updated so that it no longer depends on it.
+These decisions shape the architecture. ADR-003 is accepted. The others are proposed: under the [ADR lifecycle](adr/README.md#lifecycle), only the specification that introduces a proposed ADR may depend on it, and that specification cannot close until the ADR is accepted, or rejected and the specification updated so that it no longer depends on it.
 
 | Decision | Status | Summary |
 |---|---|---|
 | [ADR-001](adr/001-deterministic-core.md) | Proposed | The core never calls models. Model reasoning is delegated to external agents, and the core validates their output deterministically. |
 | [ADR-002](adr/002-extensions-as-external-processes.md) | Proposed | Checks, trackers, agents, and other integrations run as external processes that speak versioned protocols. There is no provider-specific code in the core. |
-| [ADR-003](adr/003-exit-code-contract.md) | Proposed | Exit codes separate negative outcomes (1), usage errors (2), and runtime errors (3). Introduced and implemented by Spec 000, which cannot close until it is accepted, or rejected and Spec 000 updated. |
+| [ADR-003](adr/003-exit-code-contract.md) | Accepted | Exit codes separate negative outcomes (1), usage errors (2), and runtime errors (3). Introduced and implemented by Spec 000. |
 
 Decisions not yet made. Each will be settled by the increment that first needs it:
 

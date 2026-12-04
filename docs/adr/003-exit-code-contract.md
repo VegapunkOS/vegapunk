@@ -1,6 +1,6 @@
 # ADR-003: Exit codes separate negative outcomes, usage errors, and runtime errors
 
-- **Status:** Proposed
+- **Status:** Accepted (2026-12-04)
 - **Date:** 2026-12-04
 - **Deciders:** Vegapunk maintainers
 - **Related:** [Spec 000](../../specs/000-foundation/spec.md) (000-CLI-05, 000-CLI-07), [docs/cli.md](../cli.md), [ADR-001](001-deterministic-core.md) rule 5

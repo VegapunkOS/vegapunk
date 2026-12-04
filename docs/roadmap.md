@@ -231,4 +231,4 @@ The research record lives outside this repository. Its conclusions enter as ADRs
 | R09 | State of the Market (build vs. buy) | Each significant component that overlaps with an existing project, including PlanDB, Furrow, AgentField, SWE-AF, and CodeAF. These remain candidates, never mandatory dependencies. |
 | R10 | Blueprint & Rust Design | Stable public contracts, persistence, and distributed architecture |
 
-Open product decisions are listed in [architecture.md](architecture.md#2-proposed-architecture).
+Open product decisions are listed in [architecture.md](architecture.md#2-architecture-decisions).
