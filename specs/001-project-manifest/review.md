@@ -54,3 +54,43 @@ Gaps found and closed during the audit:
 - "With standard output closed, `init` still creates the manifest" had no test. Checked by hand: `vegapunk init >&-` in an empty directory exited 0 and wrote the manifest. It is a documented known limitation, not a guarantee.
 
 Every relative link and heading anchor in the tracked Markdown files resolves (checked with a short script, not committed).
+
+## 3. Dogfooding (AC-012)
+
+On 2026-12-04, `cargo run --locked -q -- init` at the repository root exited 0 and created `.vegapunk/project.toml`. The report showed layout `single`, detected from `Cargo.toml`, and one component, `.`, with Rust. `cargo run --locked -q -- project --json` then printed, with exit code 0:
+
+```json
+{
+  "version": 0,
+  "project": {
+    "name": "vegapunk",
+    "manifest": ".vegapunk/project.toml",
+    "schema": 0
+  },
+  "layout": {
+    "value": "single",
+    "source": "detection",
+    "evidence": [
+      "Cargo.toml"
+    ],
+    "undecided": null
+  },
+  "components": [
+    {
+      "path": ".",
+      "technologies": [
+        {
+          "name": "Rust",
+          "evidence": [
+            "Cargo.toml"
+          ]
+        }
+      ]
+    }
+  ],
+  "detection": {
+    "complete": true,
+    "gaps": []
+  }
+}
+```
