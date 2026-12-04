@@ -335,8 +335,22 @@ The W1 and W2 fixes were verified by the implementer with Codex's own reproducti
 
 Measuring coverage exposed a test-harness gap. The black-box tests cleared the whole environment, including `LLVM_PROFILE_FILE`, so the instrumented binary wrote its profile into the working directory. The property test correctly reported that as a side effect. The test helper now keeps that one variable when it is set.
 
-### 10.1 Lessons
+### 10.1 CI runs for the reviewed commits
+
+Every run passed on `ubuntu-latest` and `macos-latest`, including the installation check.
+
+| Commit | Content | Run | Tests (library + black-box + supply chain), Linux / macOS |
+|---|---|---|---|
+| `5a3719e` | Foundation | [47338508347](https://github.com/VegapunkOS/vegapunk/actions/runs/47338508347) | 11 + 25 / 11 + 24 |
+| `0a5373a` | Fixes for section 9.2 | [47340327880](https://github.com/VegapunkOS/vegapunk/actions/runs/47340327880) | 11 + 29 / 11 + 28 |
+| `f92652e` | Fixes for section 9.4 | [47341490627](https://github.com/VegapunkOS/vegapunk/actions/runs/47341490627) | 11 + 29 + 2 / 11 + 28 + 2 |
+| `181f1e9` | Fixes for section 9.5 | [47342248641](https://github.com/VegapunkOS/vegapunk/actions/runs/47342248641) | 11 + 29 + 2 / 11 + 28 + 2 |
+| `4560ed9` | Fixes for section 9.6 | [47343263802](https://github.com/VegapunkOS/vegapunk/actions/runs/47343263802) | 11 + 29 + 2 / 11 + 28 + 2 |
+
+### 10.2 Lessons
 
 1. **A different model family found what two same-family rounds missed:** three major findings (X2–X4), each with a concrete reproduction.
 2. **A perfect mutation score is not proof.** `cargo-mutants` reported no missed mutants, yet a hand-written mutation (X7) survived, because the tool does not generate that kind of change. Use both.
 3. **Check exit statuses, not only output,** in every shell check (X4).
+4. **Do not hand-roll a parser for a security check.** The first source check parsed `Cargo.lock` itself and was bypassed twice; asking Cargo was both simpler and stronger (Z1, Z2). Each new check still needed an attacker's eye: the next round found two more gaps (W1, W2).
+5. **Review rounds converge but do not end on their own.** Findings went from nine to five to three to two, each set narrower. Decide in advance how many rounds a spec gets.

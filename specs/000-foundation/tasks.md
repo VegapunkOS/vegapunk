@@ -164,7 +164,7 @@ After FND-002, three tracks can run in parallel: FND-003 → 005 → 004, FND-00
 
 ### FND-010 · Close out and review Spec 000
 
-- **Status:** In progress. Two rounds of review by a separate Claude session (sections 1–7 of `review.md`) and four cross-model rounds by Codex (section 9): a review of commit `5a3719e`, then three verification rounds of the fixes. CI passed for every reviewed commit; section 9 links the runs. The spec cannot be set to `Done` until the maintainer actions in FND-006, FND-007, and FND-008 are complete.
+- **Status:** In progress. Two rounds of review by a separate Claude session (sections 1–7 of `review.md`) and four cross-model rounds by Codex (section 9): a review of commit `5a3719e`, then three verification rounds of the fixes. CI passed for every reviewed commit; section 10.1 lists the runs. The spec cannot be set to `Done` until the maintainer actions in FND-006, FND-007, and FND-008 are complete.
 - **Depends on:** FND-009
 - **Size:** S
 - **Covers:** AC-010, AC-011, AC-012
