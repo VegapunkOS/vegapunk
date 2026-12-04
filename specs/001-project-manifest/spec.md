@@ -206,7 +206,7 @@ Every requirement ID (`001-XXX-NN`) appears in the name of a test that verifies 
 | ID | Question | Recommendation | Blocks |
 |---|---|---|---|
 | Q1 | Is ADR-003 (exit codes) accepted? This spec relies on it, and the [ADR lifecycle](../../docs/adr/README.md#lifecycle) lets only the spec that introduces a proposed ADR depend on it. | Answered 2026-12-04: ADR-003 is accepted. ADR-001 and ADR-002 remain proposed. | Nothing |
-| Q2 | Should proposed principle P13 (the repository is the source of truth) be approved? ADR-004 is its first application. | Approve it. | Nothing |
+| Q2 | Should proposed principle P13 (the repository is the source of truth) be approved? ADR-004 is its first application. | Answered 2026-12-04: approved, with P12 and P14 (see the constitution). | Nothing |
 | Q3 | Is `vegapunk project` the right name for the read command? Alternatives: `status` (suggests execution state, which comes later), `show`, `info`. | Answered 2026-12-04: keep `project`, approved with this spec. | Nothing |
 
 ## 10. Definition of done

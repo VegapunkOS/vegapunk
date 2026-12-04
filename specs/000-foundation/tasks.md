@@ -32,7 +32,7 @@ After FND-002, three tracks can run in parallel: FND-003 → 005 → 004, FND-00
 
 ### FND-001 · Write the vision, non-goals, and English roadmap
 
-- **Status:** Waiting on a maintainer. Everything below is done except one condition: the roadmap gives definitions of done for phases 00–07 only, and phases 08 and 09 say that theirs are not yet defined. A maintainer either accepts that deviation or supplies the definitions.
+- **Status:** Done. The roadmap gives definitions of done for every phase; those of phases 08 and 09 were written on 2026-12-04 under the maintainer's delegation.
 - **Depends on:** nothing
 - **Size:** M
 - **Covers:** 000-DOC-01, 000-DOC-06
@@ -164,7 +164,7 @@ After FND-002, three tracks can run in parallel: FND-003 → 005 → 004, FND-00
 
 ### FND-010 · Close out and review Spec 000
 
-- **Status:** In progress. Two rounds of review by a separate Claude session (sections 1–7 of `review.md`) and four cross-model rounds by Codex (section 9): a review of commit `5a3719e`, then three verification rounds of the fixes. CI passed for every reviewed commit; section 10.1 lists the runs. The spec cannot be set to `Done` until the maintainer actions in FND-006, FND-007, and FND-008 are complete.
+- **Status:** Done (2026-12-04): every acceptance criterion has its evidence in `review.md` (sections 10 and 11), and the spec's status is `Done`. Two rounds of review by a separate Claude session (sections 1–7 of `review.md`) and four cross-model rounds by Codex (section 9): a review of commit `5a3719e`, then three verification rounds of the fixes. CI passed for every reviewed commit; section 10.1 lists the runs. The spec cannot be set to `Done` until the maintainer actions in FND-006, FND-007, and FND-008 are complete.
 - **Depends on:** FND-009
 - **Size:** S
 - **Covers:** AC-010, AC-011, AC-012

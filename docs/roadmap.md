@@ -12,8 +12,8 @@ Each goal produces one specification under `specs/`. Spec numbers start at 000, 
 
 | Goal | Spec | Increment | Status |
 |---|---|---|---|
-| 001 | [000](../specs/000-foundation/spec.md) | Foundation | Implemented; awaiting acceptance |
-| 002 | [001](../specs/001-project-manifest/spec.md) | Project Manifest, with technology and layout detection | Implemented; awaiting acceptance |
+| 001 | [000](../specs/000-foundation/spec.md) | Foundation | Done; awaiting merge ([#1](https://github.com/VegapunkOS/vegapunk/pull/1)) |
+| 002 | [001](../specs/001-project-manifest/spec.md) | Project Manifest, with technology and layout detection | Done; awaiting merge ([#2](https://github.com/VegapunkOS/vegapunk/pull/2)) |
 | 003 | 002 | Project Configuration | Planned |
 | 004 | 003 | Repository Discovery | Planned |
 | 005 | 004 | Adaptive Project Inception | Planned |
@@ -186,7 +186,7 @@ This phase is the first MVP of Vegapunk as an agentic software factory. Earlier 
   - OPS-08 maintenance tasks.
 
   Automatic deployment to real environments needs its own authorization and security boundary.
-- **Definition of done:** not yet defined.
+- **Definition of done:** a verified change is released under a declared release policy, deployed to a declared environment through an adapter that needs explicit authorization for that environment, confirmed by operational verification, and rolled back on request or on failure. Incidents and maintenance tasks enter the same task lifecycle as development work, with evidence.
 
 ### Phase 09 · Ecosystem & Scale
 
@@ -202,7 +202,7 @@ This phase is the first MVP of Vegapunk as an agentic software factory. Earlier 
   - ECO-08 additional interfaces (TUI, API, web).
 
   Not all of these will necessarily be built. Third parties should be able to add integrations without modifying the Rust core.
-- **Definition of done:** not yet defined.
+- **Definition of done:** a third party builds, tests, and publishes an adapter or extension against the documented protocols, and the compatibility suite shows that it works, without any change to the Rust core. Vegapunk is distributed for every tier-1 platform, and one installation manages several projects.
 
 ## 3. Releases
 

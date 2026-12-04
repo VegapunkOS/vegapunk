@@ -3,7 +3,7 @@
 - **Status:** Accepted (2026-12-04)
 - **Date:** 2026-12-04
 - **Deciders:** Vegapunk maintainers
-- **Related:** [Spec 001](../../specs/001-project-manifest/spec.md), research R10 (decisions R10-04 and R10-05), proposed principle [P13](../constitution.md#p13--the-repository-is-the-source-of-truth-proposed), [ADR-001](001-deterministic-core.md) rule 5
+- **Related:** [Spec 001](../../specs/001-project-manifest/spec.md), research R10 (decisions R10-04 and R10-05), principle [P13](../constitution.md#p13--the-repository-is-the-source-of-truth), [ADR-001](001-deterministic-core.md) rule 5
 
 ## Context
 

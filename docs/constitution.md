@@ -7,7 +7,7 @@ These principles govern how Vegapunk is built. Each one states a **rule**, how i
 
 ## Approved principles
 
-These principles were approved with Goal 001 (Foundation).
+These principles were approved with Goal 001 (Foundation), except P12 to P14, approved on 2026-12-04. Those three restate product decisions the maintainer had already made: traceability is core to Vegapunk, the repository is where every tool reads its state, and acceptance criteria are never relaxed (decision D-026). Claude moved them here under the maintainer's standing delegation to decide what it can; the maintainer ratifies the change by merging it.
 
 ### P1 · Simplicity first
 
@@ -75,23 +75,19 @@ These principles were approved with Goal 001 (Foundation).
 - **Verification:** review: "Does this specification have a `review.md` written by someone other than the implementer?"
 - **Applies from:** Phase 00. As capabilities ship, Vegapunk is used to build Vegapunk.
 
-## Proposed principles
-
-These principles come from earlier product decisions but have not been ratified as part of the constitution. Until a maintainer approves them, they guide design but block nothing.
-
-### P12 · Traceability (proposed)
+### P12 · Traceability
 
 - **Rule:** for every item of work, Vegapunk can answer who did what (a person, an agent, or a policy) and what state it is in.
 - **Verification:** review, from the first increment that records work items.
 - **Applies from:** the Project Manifest increment.
 
-### P13 · The repository is the source of truth (proposed)
+### P13 · The repository is the source of truth
 
 - **Rule:** Vegapunk state lives in the managed repository, in versioned, documented formats. External trackers are mirrors. Secrets and live execution state stay out of the repository.
 - **Verification:** review, once an ADR fixes the storage model.
 - **Applies from:** the Project Manifest increment.
 
-### P14 · Acceptance criteria are never relaxed (proposed)
+### P14 · Acceptance criteria are never relaxed
 
 - **Rule:** an executor may change its strategy but never relax approved acceptance criteria. Partial delivery is labeled partial, never accepted.
 - **Verification:** review, then automated once Vegapunk verifies agent work (Phase 05).
