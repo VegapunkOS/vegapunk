@@ -1,59 +1,90 @@
-//! Checks on the dependency graph that `cargo-deny` does not make.
+//! Checks on the dependency graph that `cargo-deny` does not make (000-ENG-05).
 //!
 //! `cargo-deny` rejects registries other than crates.io and Git sources, but it
 //! does not check path dependencies, which can point anywhere on disk. This test
-//! reads `Cargo.lock` and requires every package except Vegapunk itself to come
-//! from crates.io (000-ENG-05).
+//! asks Cargo itself for every package in the graph, for all targets and for
+//! normal, build, and dev dependencies. Cargo prints a crates.io package as
+//! `name vX.Y.Z` and adds the source in parentheses for anything else, such as a
+//! path or a Git URL. Only Vegapunk itself may have a source shown.
 
-const CRATES_IO: &str = "registry+https://github.com/rust-lang/crates.io-index";
+// This test starts Cargo; the ban on starting processes applies to Vegapunk itself.
+#![allow(clippy::disallowed_types)]
 
-/// The `name` and `source` of every package in a `Cargo.lock` file.
-fn packages(lockfile: &str) -> Vec<(String, Option<String>)> {
-    lockfile
-        .split("[[package]]")
-        .skip(1)
-        .map(|block| {
-            let field = |key: &str| {
-                block.lines().find_map(|line| {
-                    line.strip_prefix(key)
-                        .and_then(|rest| rest.strip_prefix(" = \""))
-                        .and_then(|rest| rest.strip_suffix('"'))
-                        .map(str::to_owned)
-                })
-            };
-            (field("name").unwrap_or_default(), field("source"))
+use std::process::Command;
+
+/// One line per package in the graph, as Cargo formats it.
+fn package_lines() -> Vec<String> {
+    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    let output = Command::new(cargo)
+        .args([
+            "tree",
+            "--locked",
+            "--edges",
+            "normal,build,dev",
+            "--target",
+            "all",
+            "--no-dedupe",
+            "--prefix",
+            "none",
+            "--format",
+            "{p}",
+            "--manifest-path",
+            concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml"),
+        ])
+        .output()
+        .expect("cargo should start");
+    assert!(
+        output.status.success(),
+        "cargo tree failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout)
+        .expect("cargo tree prints UTF-8")
+        .lines()
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The lines that show a source, other than the root package itself.
+/// Cargo marks procedural macros with a trailing ` (proc-macro)`, which says
+/// nothing about the source, so it is ignored.
+fn foreign(lines: &[String], root: &str) -> Vec<String> {
+    lines
+        .iter()
+        .filter(|line| {
+            let package = line.strip_suffix(" (proc-macro)").unwrap_or(line);
+            package.contains(" (") && package != root
         })
+        .cloned()
         .collect()
 }
 
 #[test]
 fn eng_05_every_dependency_comes_from_crates_io() {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.lock");
-    let lockfile = std::fs::read_to_string(path).expect("Cargo.lock is committed");
-    let packages = packages(&lockfile);
-    assert!(packages.len() > 1, "no dependencies found in {path}");
-
-    for (name, source) in packages {
-        if name == env!("CARGO_PKG_NAME") {
-            assert_eq!(source, None, "{name} must be the local package");
-        } else {
-            assert_eq!(
-                source.as_deref(),
-                Some(CRATES_IO),
-                "{name} does not come from crates.io"
-            );
-        }
-    }
+    let root = format!(
+        "{} v{} ({})",
+        env!("CARGO_PKG_NAME"),
+        env!("CARGO_PKG_VERSION"),
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let lines = package_lines();
+    assert!(lines.contains(&root), "{root:?} not found in {lines:?}");
+    assert!(lines.len() > 1, "no dependencies found");
+    assert_eq!(foreign(&lines, &root), Vec::<String>::new());
 }
 
 #[test]
-fn eng_05_a_path_dependency_is_detected() {
-    // A path dependency appears in Cargo.lock without a `source` line.
-    let lockfile = "version = 4\n\n\
-        [[package]]\nname = \"vegapunk\"\nversion = \"0.1.0\"\n\n\
-        [[package]]\nname = \"local\"\nversion = \"0.1.0\"\n";
-    assert_eq!(
-        packages(lockfile),
-        vec![("vegapunk".to_owned(), None), ("local".to_owned(), None)]
-    );
+fn eng_05_paths_git_and_same_name_packages_are_foreign() {
+    let root = "vegapunk v0.1.0 (/repo)";
+    let lines = [
+        root,
+        "clap v4.6.10",
+        "derive v1.0.0 (proc-macro)",
+        "local v0.1.0 (/elsewhere/local)",
+        "vegapunk v0.0.1 (/elsewhere/vegapunk)",
+        "macro v0.1.0 (/elsewhere/macro) (proc-macro)",
+        "remote v1.0.0 (https://github.com/example/remote#0123abc)",
+    ]
+    .map(str::to_owned);
+    assert_eq!(foreign(&lines, root), lines[3..].to_vec());
 }

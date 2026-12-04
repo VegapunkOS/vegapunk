@@ -295,6 +295,18 @@ New findings, and the implementer's fixes (*not yet re-verified by Codex*):
 | Y4 | Minor | FND-001 was `Done` although one of its conditions is unmet. | FND-001 is now "Waiting on a maintainer". | Documentation change only |
 | Y5 | Nit | Section 10 split the requirements 13/13 instead of 11/15, and the coverage row did not say that it needed the harness change. | Both corrected. | Documentation change only |
 
+### 9.5 Third round, on commit `f92652e`
+
+Codex (session `01a2412f-682f-7842-835b-8bd0880a2d06`) verified section 9.4. Y1, Y2, Y4, and Y5: **Resolved**. Y3: **Partly resolved**. It also found that `architecture.md` still said every control character is escaped, without the newline and tab exception.
+
+| # | Codex severity | Finding | Fix | Evidence observed by the implementer |
+|---|---|---|---|---|
+| Z1 | Major | The first `tests/supply_chain.rs` exempted any package named `vegapunk`, so an external path dependency with that name passed every gate. | The test no longer parses `Cargo.lock`. It asks Cargo for the graph with `cargo tree` and exempts only the root package, matched by name, version, and path. | An external path dev-dependency named `vegapunk` now fails the test. |
+| Z2 | Major | The test split `Cargo.lock` on the literal `[[package]]`. The valid TOML header `[[ package ]]` hid a path dependency, and an extra space before `=` caused a false failure. | Same fix: Cargo parses its own lock file. | With `[[ package ]]` in `Cargo.lock`, `cargo test --locked` still fails and names the path dependency. |
+| Z3 | Nit | `architecture.md` said control characters in echoed input are escaped, without the newline and tab exception. | Exception added. | Documentation change only |
+
+**Residual risk, not fixed:** source replacement in a `.cargo/config.toml`, for example vendoring crates.io into a local directory, would still display as crates.io. No such file exists in the repository, and adding one would show up in review.
+
 ## 10. Automated evaluations of commit `5a3719e`
 
 *Run by the implementer.*
