@@ -68,3 +68,4 @@ High, medium, or low, with the evidence behind it and the conditions that would 
 | [002](002-extensions-as-external-processes.md) | Extensions run as external processes that speak a versioned protocol | Accepted |
 | [003](003-exit-code-contract.md) | Exit codes separate negative outcomes, usage errors, and runtime errors | Accepted |
 | [004](004-project-manifest.md) | A schema-versioned TOML manifest records a project's decisions, and only its decisions | Accepted |
+| [005](005-manifest-updates.md) | Vegapunk changes a manifest only through an explicit command, and only when the file is canonical | Proposed |
