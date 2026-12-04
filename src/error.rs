@@ -51,6 +51,26 @@ pub enum Error {
         /// The cause.
         source: io::Error,
     },
+    /// `init` found something named `.vegapunk` (001-INI-04).
+    AlreadyExists,
+    /// There is no manifest in the project directory (001-PRJ-04).
+    NoManifest,
+    /// `.vegapunk` is not a directory, or the manifest is not a regular file (001-FS-01).
+    WrongFileType {
+        /// `.vegapunk` or `.vegapunk/project.toml`.
+        path: &'static str,
+        /// "a directory" or "a regular file".
+        expected: &'static str,
+        /// What was found, such as "a symbolic link".
+        found: &'static str,
+    },
+    /// A failure, after which clean-up could not remove everything (001-INI-06).
+    LeftBehind {
+        /// The failure that started the clean-up.
+        cause: Box<Error>,
+        /// What is left, for people to read.
+        left: Vec<String>,
+    },
 }
 
 impl Error {
@@ -59,7 +79,12 @@ impl Error {
     pub const fn status(&self) -> Status {
         match self {
             Self::Usage(_) => Status::Usage,
-            Self::Output(_) | Self::Io { .. } => Status::Runtime,
+            Self::Output(_)
+            | Self::Io { .. }
+            | Self::AlreadyExists
+            | Self::NoManifest
+            | Self::WrongFileType { .. }
+            | Self::LeftBehind { .. } => Status::Runtime,
         }
     }
 }
@@ -78,6 +103,24 @@ impl fmt::Display for Error {
                 path,
                 source,
             } => writeln!(f, "error: could not {action} {path}: {source}"),
+            Self::AlreadyExists => f.write_str(
+                "error: .vegapunk already exists, so init changed nothing\n\
+                 If an earlier vegapunk init was interrupted, remove .vegapunk and run it again.\n",
+            ),
+            Self::NoManifest => f.write_str(
+                "error: no Vegapunk project here: .vegapunk/project.toml was not found\n\
+                 Run vegapunk init to create one.\n",
+            ),
+            Self::WrongFileType {
+                path,
+                expected,
+                found,
+            } => writeln!(f, "error: {path} is {found}, not {expected}"),
+            Self::LeftBehind { cause, left } => writeln!(
+                f,
+                "{cause}error: could not clean up; left behind: {}",
+                left.join(", ")
+            ),
         }
     }
 }
@@ -101,6 +144,8 @@ impl std::error::Error for Error {
         match self {
             Self::Usage(error) => Some(error),
             Self::Output(error) | Self::Io { source: error, .. } => Some(error),
+            Self::LeftBehind { cause, .. } => Some(cause.as_ref()),
+            Self::AlreadyExists | Self::NoManifest | Self::WrongFileType { .. } => None,
         }
     }
 }
@@ -153,6 +198,55 @@ mod tests {
         );
         let source = std::error::Error::source(&error).expect("a source");
         assert!(source.downcast_ref::<io::Error>().is_some());
+    }
+
+    #[test]
+    fn ini_04_already_exists_says_what_to_do() {
+        assert_eq!(Error::AlreadyExists.status(), Status::Runtime);
+        assert_eq!(
+            Error::AlreadyExists.to_string(),
+            "error: .vegapunk already exists, so init changed nothing\n\
+             If an earlier vegapunk init was interrupted, remove .vegapunk and run it again.\n"
+        );
+    }
+
+    #[test]
+    fn prj_04_no_manifest_suggests_init() {
+        assert_eq!(Error::NoManifest.status(), Status::Runtime);
+        assert_eq!(
+            Error::NoManifest.to_string(),
+            "error: no Vegapunk project here: .vegapunk/project.toml was not found\n\
+             Run vegapunk init to create one.\n"
+        );
+    }
+
+    #[test]
+    fn fs_01_wrong_file_type_names_what_was_found() {
+        let error = Error::WrongFileType {
+            path: ".vegapunk",
+            expected: "a directory",
+            found: "a symbolic link",
+        };
+        assert_eq!(error.status(), Status::Runtime);
+        assert_eq!(
+            error.to_string(),
+            "error: .vegapunk is a symbolic link, not a directory\n"
+        );
+    }
+
+    #[test]
+    fn ini_06_left_behind_names_the_cause_and_what_is_left() {
+        let error = Error::LeftBehind {
+            cause: Box::new(Error::Output(io::Error::other("disk full"))),
+            left: vec![".vegapunk/project.toml".to_owned(), ".vegapunk".to_owned()],
+        };
+        assert_eq!(error.status(), Status::Runtime);
+        assert_eq!(
+            error.to_string(),
+            "error: could not write output: disk full\n\
+             error: could not clean up; left behind: .vegapunk/project.toml, .vegapunk\n"
+        );
+        assert!(std::error::Error::source(&error).is_some());
     }
 
     #[test]
