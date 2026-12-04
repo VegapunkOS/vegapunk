@@ -1,34 +1,55 @@
 //! Command-line interface: argument parsing and dispatch.
 
 use std::ffi::OsString;
-use std::io::Write;
+use std::io::{self, Write};
+use std::path::PathBuf;
 
-use clap::Command;
 use clap::error::ErrorKind;
+use clap::{Arg, ArgAction, ArgMatches, Command};
 
 use crate::error::{Error, Status};
-use crate::report;
+use crate::{project, report};
 
-/// The command-line definition. Vegapunk has no commands yet, only `--help`
-/// and `--version`.
+/// The command-line definition (docs/cli.md).
 fn command() -> Command {
     Command::new("vegapunk")
         .bin_name("vegapunk")
         .version(env!("CARGO_PKG_VERSION"))
         .about("Vegapunk OS\nEngineering control plane for agentic software development")
         .arg_required_else_help(true)
+        .disable_help_subcommand(true)
+        .subcommand(
+            Command::new("project")
+                .about("Show the project in the current directory and what Vegapunk detects")
+                .arg(json()),
+        )
+}
+
+fn json() -> Arg {
+    Arg::new("json")
+        .long("json")
+        .action(ArgAction::SetTrue)
+        .help("Print the report as one JSON object")
 }
 
 /// Runs one invocation of `vegapunk`.
 ///
 /// `args` includes the program name, as returned by [`std::env::args_os`].
 /// Requested output goes to `stdout`; diagnostics go to `stderr`.
-pub fn run<I, T>(args: I, stdout: &mut dyn Write, stderr: &mut dyn Write) -> Status
+/// `current_dir` is the result of reading the current directory; a failure
+/// matters only to a command that needs it, so `--help` still works in a
+/// deleted directory.
+pub fn run<I, T>(
+    args: I,
+    current_dir: io::Result<PathBuf>,
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+) -> Status
 where
     I: IntoIterator<Item = T>,
     T: Into<OsString> + Clone,
 {
-    match execute(args, stdout) {
+    match execute(args, current_dir, stdout) {
         Ok(()) => Status::Success,
         Err(error) => {
             // If standard error cannot be written either, nothing else can
@@ -39,7 +60,11 @@ where
     }
 }
 
-fn execute<I, T>(args: I, stdout: &mut dyn Write) -> Result<(), Error>
+fn execute<I, T>(
+    args: I,
+    current_dir: io::Result<PathBuf>,
+    stdout: &mut dyn Write,
+) -> Result<(), Error>
 where
     I: IntoIterator<Item = T>,
     T: Into<OsString> + Clone,
@@ -54,10 +79,28 @@ where
             report::write(stdout, &error.render().to_string())
         }
         Err(error) => Err(Error::Usage(error)),
-        // Unreachable today: `arg_required_else_help` rejects every invocation
-        // without user arguments, and no other arguments exist. It stays a
-        // usage error so that a future change cannot turn it into a silent success.
-        Ok(_) => Err(Error::Usage(
+        Ok(matches) => dispatch(&matches, current_dir, stdout),
+    }
+}
+
+fn dispatch(
+    matches: &ArgMatches,
+    current_dir: io::Result<PathBuf>,
+    stdout: &mut dyn Write,
+) -> Result<(), Error> {
+    let root = || {
+        current_dir.map_err(|source| Error::Io {
+            action: "read",
+            path: "the current directory".to_owned(),
+            source,
+        })
+    };
+    match matches.subcommand() {
+        Some(("project", arguments)) => project::show(&root()?, arguments.get_flag("json"), stdout),
+        // Unreachable: `arg_required_else_help` rejects an invocation without
+        // a command, and clap rejects unknown ones. It stays a usage error so
+        // that a future change cannot turn it into a silent success.
+        _ => Err(Error::Usage(
             command().error(ErrorKind::MissingSubcommand, "no command was given"),
         )),
     }
@@ -99,7 +142,7 @@ mod tests {
     fn invoke(args: &[&str]) -> (Status, String, String) {
         let (mut out, mut err) = (Vec::new(), Vec::new());
         let argv = std::iter::once("vegapunk").chain(args.iter().copied());
-        let status = run(argv, &mut out, &mut err);
+        let status = run(argv, Ok(PathBuf::from(".")), &mut out, &mut err);
         let text = |bytes: Vec<u8>| String::from_utf8(bytes).unwrap();
         (status, text(out), text(err))
     }
@@ -125,6 +168,7 @@ mod tests {
         let mut err = Vec::new();
         let status = run(
             ["vegapunk", "--help"],
+            Ok(PathBuf::from(".")),
             &mut Failing(io::ErrorKind::StorageFull),
             &mut err,
         );
@@ -139,9 +183,32 @@ mod tests {
     #[test]
     fn cli_07_failed_output_flush_is_reported_as_a_runtime_error() {
         let mut err = Vec::new();
-        let status = run(["vegapunk", "--version"], &mut FailsOnFlush, &mut err);
+        let status = run(
+            ["vegapunk", "--version"],
+            Ok(PathBuf::from(".")),
+            &mut FailsOnFlush,
+            &mut err,
+        );
         assert_eq!(status, Status::Runtime);
         assert!(!err.is_empty());
+    }
+
+    #[test]
+    fn prj_01_missing_current_directory_is_a_runtime_error() {
+        let gone = || Err(io::Error::from(io::ErrorKind::NotFound));
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let status = run(["vegapunk", "project"], gone(), &mut out, &mut err);
+        assert_eq!(status, Status::Runtime);
+        assert!(out.is_empty());
+        assert!(
+            String::from_utf8(err)
+                .unwrap()
+                .starts_with("error: could not read the current directory:")
+        );
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let status = run(["vegapunk", "--help"], gone(), &mut out, &mut err);
+        assert_eq!(status, Status::Success);
+        assert!(!out.is_empty());
     }
 
     #[test]
@@ -149,6 +216,7 @@ mod tests {
         let mut err = Vec::new();
         let status = run(
             ["vegapunk", "--help"],
+            Ok(PathBuf::from(".")),
             &mut Failing(io::ErrorKind::BrokenPipe),
             &mut err,
         );
@@ -161,6 +229,7 @@ mod tests {
         let mut out = Vec::new();
         let status = run(
             ["vegapunk", "--frobnicate"],
+            Ok(PathBuf::from(".")),
             &mut out,
             &mut Failing(io::ErrorKind::BrokenPipe),
         );

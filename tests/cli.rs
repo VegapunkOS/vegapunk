@@ -193,7 +193,7 @@ fn cli_04_usage_error_has_the_documented_layout() {
         text(&output.stderr),
         "error: unexpected argument '--frobnicate' found\n\
          \n\
-         Usage: vegapunk\n\
+         Usage: vegapunk [COMMAND]\n\
          \n\
          For more information, try '--help'.\n"
     );

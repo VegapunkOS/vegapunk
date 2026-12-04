@@ -6,6 +6,8 @@
 use std::fmt;
 use std::io;
 
+use crate::manifest::{self, Invalid};
+
 /// How a Vegapunk invocation ended. Each variant maps to one exit code.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Status {
@@ -55,6 +57,8 @@ pub enum Error {
     AlreadyExists,
     /// There is no manifest in the project directory (001-PRJ-04).
     NoManifest,
+    /// The manifest breaks 001-MAN-01 to 001-MAN-04 (001-PRJ-05).
+    InvalidManifest(Invalid),
     /// `.vegapunk` is not a directory, or the manifest is not a regular file (001-FS-01).
     WrongFileType {
         /// `.vegapunk` or `.vegapunk/project.toml`.
@@ -83,6 +87,7 @@ impl Error {
             | Self::Io { .. }
             | Self::AlreadyExists
             | Self::NoManifest
+            | Self::InvalidManifest(_)
             | Self::WrongFileType { .. }
             | Self::LeftBehind { .. } => Status::Runtime,
         }
@@ -111,6 +116,20 @@ impl fmt::Display for Error {
                 "error: no Vegapunk project here: .vegapunk/project.toml was not found\n\
                  Run vegapunk init to create one.\n",
             ),
+            Self::InvalidManifest(Invalid {
+                problem,
+                position: Some(position),
+            }) => writeln!(
+                f,
+                "error: invalid manifest {}:{}:{}: {problem}",
+                manifest::PATH,
+                position.line,
+                position.column
+            ),
+            Self::InvalidManifest(Invalid {
+                problem,
+                position: None,
+            }) => writeln!(f, "error: invalid manifest {}: {problem}", manifest::PATH),
             Self::WrongFileType {
                 path,
                 expected,
@@ -145,7 +164,10 @@ impl std::error::Error for Error {
             Self::Usage(error) => Some(error),
             Self::Output(error) | Self::Io { source: error, .. } => Some(error),
             Self::LeftBehind { cause, .. } => Some(cause.as_ref()),
-            Self::AlreadyExists | Self::NoManifest | Self::WrongFileType { .. } => None,
+            Self::AlreadyExists
+            | Self::NoManifest
+            | Self::InvalidManifest(_)
+            | Self::WrongFileType { .. } => None,
         }
     }
 }
@@ -217,6 +239,31 @@ mod tests {
             Error::NoManifest.to_string(),
             "error: no Vegapunk project here: .vegapunk/project.toml was not found\n\
              Run vegapunk init to create one.\n"
+        );
+    }
+
+    #[test]
+    fn prj_05_invalid_manifest_names_the_file_and_the_position() {
+        let error = Error::InvalidManifest(Invalid {
+            problem: "schema 1 is not supported; this version reads schema 0".to_owned(),
+            position: Some(manifest::Position {
+                line: 1,
+                column: 10,
+            }),
+        });
+        assert_eq!(error.status(), Status::Runtime);
+        assert_eq!(
+            error.to_string(),
+            "error: invalid manifest .vegapunk/project.toml:1:10: \
+             schema 1 is not supported; this version reads schema 0\n"
+        );
+        let error = Error::InvalidManifest(Invalid {
+            problem: "the manifest is larger than 64 KiB".to_owned(),
+            position: None,
+        });
+        assert_eq!(
+            error.to_string(),
+            "error: invalid manifest .vegapunk/project.toml: the manifest is larger than 64 KiB\n"
         );
     }
 
