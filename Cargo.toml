@@ -9,9 +9,12 @@ repository = "https://github.com/VegapunkOS/vegapunk"
 readme = "README.md"
 publish = false
 
-# Every direct dependency is justified in specs/000-foundation/plan.md (D-08).
+# Every direct dependency is justified in specs/000-foundation/plan.md (D-08)
+# or specs/001-project-manifest/plan.md (D-01).
 [dependencies]
 clap = { version = "4.6.10", default-features = false, features = ["std", "help", "usage", "suggestions"] }
+serde = { version = "1.0.229", default-features = false, features = ["std", "derive"] }
+toml = { version = "1.2.3", default-features = false, features = ["std", "serde", "parse", "display"] }
 
 [dev-dependencies]
 proptest = { version = "1.12.0", default-features = false, features = ["std"] }
