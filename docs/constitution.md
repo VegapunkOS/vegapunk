@@ -35,7 +35,7 @@ These principles were approved with Goal 001 (Foundation).
 
 ### P5 · Deterministic core
 
-- **Rule:** prefer deterministic mechanisms over probabilistic decisions wherever practical. Given the same inputs, the core produces the same results. [ADR-001](adr/001-deterministic-core.md) (proposed) makes this stricter: the core never calls models.
+- **Rule:** prefer deterministic mechanisms over probabilistic decisions wherever practical. Given the same inputs, the core produces the same results. [ADR-001](adr/001-deterministic-core.md) makes this stricter: the core never calls models.
 - **Verification:** automated: tests assert exact output, for example the version line. Review: "Does this introduce non-determinism into the core? If so, is it recorded as evidence?"
 - **Applies from:** Phase 00.
 

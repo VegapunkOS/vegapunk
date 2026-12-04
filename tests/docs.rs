@@ -370,20 +370,7 @@ fn doc_03_security_baseline_covers_the_threat_model() {
 }
 
 #[test]
-fn doc_04_every_adr_has_a_lifecycle_status() {
-    // 000-DOC-04 also asks that ADR-001 to ADR-003 be accepted or rejected:
-    // that is the maintainer's decision, recorded in review.md, not a test.
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/adr");
-    for number in ["001", "002", "003"] {
-        let present = fs::read_dir(&root).expect("docs/adr").any(|entry| {
-            entry
-                .expect("an entry")
-                .file_name()
-                .to_string_lossy()
-                .starts_with(number)
-        });
-        assert!(present, "ADR-{number} is missing");
-    }
+fn doc_04_foundation_adrs_are_decided_and_every_adr_has_a_status() {
     let index = read("docs/adr/README.md");
     for row in index.lines().filter(|line| line.starts_with("| [0")) {
         let status = row
@@ -391,10 +378,20 @@ fn doc_04_every_adr_has_a_lifecycle_status() {
             .rsplit("| ")
             .next()
             .unwrap_or_default();
+        let decided =
+            ["Accepted", "Rejected"].contains(&status) || status.starts_with("Superseded by ADR-");
+        assert!(decided || status == "Proposed", "{row}");
+        // 000-DOC-04: Spec 000's own decisions are accepted or rejected.
+        for number in ["001", "002", "003"] {
+            if row.starts_with(&format!("| [{number}]")) {
+                assert!(decided, "ADR-{number} is still undecided: {row}");
+            }
+        }
+    }
+    for number in ["001", "002", "003"] {
         assert!(
-            ["Proposed", "Accepted", "Rejected"].contains(&status)
-                || status.starts_with("Superseded by ADR-"),
-            "{row}"
+            index.contains(&format!("| [{number}](")),
+            "ADR-{number} is missing"
         );
     }
 }

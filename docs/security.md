@@ -115,7 +115,7 @@ These rules bind every specification that crosses a boundary for the first time.
 
   Changing a rule needs an ADR.
 - **CI hardening.** Third-party actions are pinned to full commit SHAs. The workflow token is read-only, and checkout does not persist credentials.
-- **Repository settings.** These need a maintainer, and none is enabled yet:
-  - branch protection on `main`, requiring CI,
-  - secret scanning with push protection,
-  - private vulnerability reporting.
+- **Repository settings,** enabled by the maintainer on 2026-12-04:
+  - branch protection on `main`: both CI jobs must pass on a branch that is up to date with `main`, and force pushes and deletion are blocked. Administrators can still bypass it in an emergency;
+  - secret scanning with push protection;
+  - private vulnerability reporting ([SECURITY.md](../SECURITY.md)).

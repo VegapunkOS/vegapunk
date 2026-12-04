@@ -1,6 +1,6 @@
 # ADR-001: The core is deterministic and delegates model work to external agents
 
-- **Status:** Proposed
+- **Status:** Accepted (2026-12-04)
 - **Date:** 2026-12-03
 - **Deciders:** Vegapunk maintainers
 - **Related:** [Spec 000](../../specs/000-foundation/spec.md), [ADR-002](002-extensions-as-external-processes.md), roadmap phases 01–05, research tracks R07 (Security & Governance) and R08 (Agent Economics)

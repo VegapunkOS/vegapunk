@@ -55,12 +55,12 @@ The modules follow a logical ports-and-adapters split inside one package (R10): 
 
 ## 2. Architecture decisions
 
-These decisions shape the architecture. ADR-003 and ADR-004 are accepted. The others are proposed: under the [ADR lifecycle](adr/README.md#lifecycle), only the specification that introduces a proposed ADR may depend on it, and that specification cannot close until the ADR is accepted, or rejected and the specification updated so that it no longer depends on it.
+These decisions shape the architecture. All four are accepted. Under the [ADR lifecycle](adr/README.md#lifecycle), a later proposed ADR may be relied on only by the specification that introduces it, until it is accepted.
 
 | Decision | Status | Summary |
 |---|---|---|
-| [ADR-001](adr/001-deterministic-core.md) | Proposed | The core never calls models. Model reasoning is delegated to external agents, and the core validates their output deterministically. |
-| [ADR-002](adr/002-extensions-as-external-processes.md) | Proposed | Checks, trackers, agents, and other integrations run as external processes that speak versioned protocols. There is no provider-specific code in the core. |
+| [ADR-001](adr/001-deterministic-core.md) | Accepted | The core never calls models. Model reasoning is delegated to external agents, and the core validates their output deterministically. |
+| [ADR-002](adr/002-extensions-as-external-processes.md) | Accepted | Checks, trackers, agents, and other integrations run as external processes that speak versioned protocols. There is no provider-specific code in the core. |
 | [ADR-003](adr/003-exit-code-contract.md) | Accepted | Exit codes separate negative outcomes (1), usage errors (2), and runtime errors (3). Introduced and implemented by Spec 000. |
 | [ADR-004](adr/004-project-manifest.md) | Accepted | `.vegapunk/project.toml`, a schema-versioned TOML manifest, records a project's decisions and only its decisions. Introduced and implemented by Spec 001. |
 

@@ -19,7 +19,7 @@ It runs locally, requires no specific model, agent, language, framework, or trac
 ## What Vegapunk is not
 
 - **Not a coding agent.** It does not write code. It works with existing agents such as Claude Code, Codex, or OpenCode.
-- **Not an LLM framework.** Its core never calls a model ([ADR-001](docs/adr/001-deterministic-core.md), proposed).
+- **Not an LLM framework.** Its core never calls a model ([ADR-001](docs/adr/001-deterministic-core.md)).
 - **Not a project management platform.** It can mirror work to trackers such as Linear, Jira, or GitHub Issues, but does not replace them.
 - **Not a general-purpose agent orchestrator.** It coordinates software engineering work, not arbitrary agent workflows.
 

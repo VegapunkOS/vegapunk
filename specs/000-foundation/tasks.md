@@ -104,7 +104,7 @@ After FND-002, three tracks can run in parallel: FND-003 → 005 → 004, FND-00
 
 ### FND-006 · Set up quality gates, CI, and the contribution guide
 
-- **Status:** Partly done. `scripts/check` passes locally, and CI passed on Linux and macOS for commit `5a3719e` ([run 47338508347](https://github.com/VegapunkOS/vegapunk/actions/runs/47338508347)). Repository settings and the Q2 decision are waiting on a maintainer.
+- **Status:** Done, except the Q2 decision, which must come before the first external contribution. `scripts/check` passes locally, and CI passed on Linux and macOS for commit `5a3719e` ([run 47338508347](https://github.com/VegapunkOS/vegapunk/actions/runs/47338508347)). The maintainer enabled branch protection on `main`, secret scanning with push protection, and private vulnerability reporting on 2026-12-04.
 - **Depends on:** FND-003; Q4 (assumed)
 - **Size:** M
 - **Covers:** 000-ENG-04, 000-ENG-05, 000-ENG-06, 000-DOC-07
@@ -122,7 +122,7 @@ After FND-002, three tracks can run in parallel: FND-003 → 005 → 004, FND-00
 
 ### FND-007 · Write security baseline v0
 
-- **Status:** Done, except that a maintainer still has to enable private vulnerability reporting
+- **Status:** Done. The maintainer enabled private vulnerability reporting on 2026-12-04.
 - **Depends on:** FND-001, FND-002
 - **Size:** M
 - **Covers:** 000-DOC-03
@@ -138,7 +138,7 @@ After FND-002, three tracks can run in parallel: FND-003 → 005 → 004, FND-00
 
 ### FND-008 · Document the architecture and resolve the decision registry
 
-- **Status:** Architecture document done. ADR acceptance is waiting on a maintainer.
+- **Status:** Done. The maintainer accepted ADR-001, ADR-002, and ADR-003 on 2026-12-04.
 - **Depends on:** FND-002
 - **Size:** S
 - **Covers:** 000-DOC-04, 000-DOC-09

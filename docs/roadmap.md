@@ -43,7 +43,7 @@ Phases group the increments by capability. Component IDs, such as INC-01, are re
   - decision registry.
 - **Definition of done:** the project compiles, runs from a clean installation, passes its quality gates, and documents its security boundaries. It does not connect to any AI model.
 - **Moved out:** the compatibility policy and the release pipeline moved to the Project Manifest increment. Neither means anything until the first persisted contract exists. Until then, installing from source is enough. Spec 001 defines the compatibility policy ([ADR-004](adr/004-project-manifest.md)) and moves the release pipeline again, to the increment before the v0.1 release.
-- **Decisions that shape every later phase:** [ADR-001](adr/001-deterministic-core.md) (deterministic core), [ADR-002](adr/002-extensions-as-external-processes.md) (extensions as external processes), and [ADR-003](adr/003-exit-code-contract.md) (exit codes). ADR-003 is accepted; ADR-001 and ADR-002 are proposed.
+- **Decisions that shape every later phase:** [ADR-001](adr/001-deterministic-core.md) (deterministic core), [ADR-002](adr/002-extensions-as-external-processes.md) (extensions as external processes), and [ADR-003](adr/003-exit-code-contract.md) (exit codes). All three are accepted.
 
 ### Phase 01 · Project Inception
 
