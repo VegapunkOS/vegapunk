@@ -4,7 +4,7 @@
 //! This module does no I/O. Reading the file is `files`' job; this module
 //! turns its bytes into a [`Manifest`] or an [`Invalid`] diagnostic.
 
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use toml::Spanned;
 
 use crate::text::escape;
@@ -24,12 +24,15 @@ const NAME_MAX_CHARS: usize = 100;
 /// The longest key or value quoted in a diagnostic, in characters (001-PRJ-05).
 const QUOTE_MAX_CHARS: usize = 100;
 
+/// The longest diagnostic, in characters: a bound for any text not caught
+/// by [`QUOTE_MAX_CHARS`].
+const MESSAGE_MAX_CHARS: usize = 300;
+
 const HEADER: &str =
     "# Vegapunk project manifest. Format: docs/project.md in the Vegapunk repository.\n";
 
 /// A decided project layout (001-MAN-03).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Layout {
     /// One project.
     Single,
@@ -151,10 +154,27 @@ pub fn parse(bytes: &[u8]) -> Result<Manifest, Invalid> {
         problem: format!("`project.name` is not valid: {}", problem.describe()),
         position: position(text, span.start),
     })?;
-    Ok(Manifest {
-        name,
-        layout: file.project.layout,
-    })
+    let layout = file
+        .project
+        .layout
+        .map(|layout| read_layout(text, &layout))
+        .transpose()?;
+    Ok(Manifest { name, layout })
+}
+
+/// `project.layout` is exactly the string `"single"` or `"monorepo"` (001-MAN-03).
+fn read_layout(text: &str, layout: &Spanned<toml::Value>) -> Result<Layout, Invalid> {
+    match layout.get_ref().as_str() {
+        Some("single") => Ok(Layout::Single),
+        Some("monorepo") => Ok(Layout::Monorepo),
+        _ => Err(Invalid {
+            problem: format!(
+                "`project.layout` is {}, but must be \"single\" or \"monorepo\"",
+                quote(&layout.get_ref().to_string())
+            ),
+            position: position(text, layout.span().start),
+        }),
+    }
 }
 
 /// Writes a manifest. The same decisions always give the same bytes (001-MAN-06).
@@ -179,7 +199,7 @@ struct Head {
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(deny_unknown_fields, expecting = "a manifest")]
 struct FileIn {
     // Checked by `check_schema`; listed so that `deny_unknown_fields` accepts it.
     #[serde(rename = "schema")]
@@ -188,10 +208,12 @@ struct FileIn {
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(deny_unknown_fields, expecting = "the [project] table")]
 struct ProjectIn {
     name: Spanned<String>,
-    layout: Option<Layout>,
+    // Read as any value and checked by `read_layout`: serde would also accept
+    // a table such as `{ single = {} }` as an enum variant.
+    layout: Option<Spanned<toml::Value>>,
 }
 
 impl Invalid {
@@ -234,30 +256,56 @@ fn from_toml(text: &str, error: &toml::de::Error) -> Invalid {
     }
 }
 
-/// Escapes a parser message and shortens every part quoted in backticks.
+/// Escapes a parser message, shortens everything quoted from the manifest,
+/// and bounds the whole message (001-PRJ-05).
 fn sanitize(message: &str) -> String {
-    message
-        .split('`')
-        .enumerate()
-        .map(|(index, part)| {
-            if index % 2 == 1 {
-                quote(part)
-            } else {
-                escape(part)
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("`")
+    let text = match unknown_field(message) {
+        Some((key, rest)) => format!("unknown field `{}`{}", quote(key), quote_parts(rest)),
+        None => quote_parts(message),
+    };
+    cut(&text, MESSAGE_MAX_CHARS)
 }
 
-/// Escapes a key or value quoted from the manifest and cuts it to
+/// Splits serde's "unknown field `KEY`, expected ..." into the key and the
+/// rest. The key comes from the manifest and may itself hold backticks.
+fn unknown_field(message: &str) -> Option<(&str, &str)> {
+    let rest = message.strip_prefix("unknown field `")?;
+    let end = rest
+        .rfind("`, expected ")
+        .or_else(|| rest.rfind("`, there are no fields"))?;
+    Some((rest.get(..end)?, rest.get(end + 1..)?))
+}
+
+/// Shortens every part of a message between backticks or double quotes,
+/// the delimiters parser messages put around text from the manifest.
+fn quote_parts(message: &str) -> String {
+    let mut text = String::new();
+    let mut part = String::new();
+    for character in message.chars() {
+        if character == '`' || character == '"' {
+            text.push_str(&quote(&part));
+            part.clear();
+            text.push(character);
+        } else {
+            part.push(character);
+        }
+    }
+    text.push_str(&quote(&part));
+    text
+}
+
+/// Escapes a key or value quoted from the manifest and cuts it to at most
 /// [`QUOTE_MAX_CHARS`] characters.
 fn quote(value: &str) -> String {
-    let escaped = escape(value);
-    if escaped.chars().count() <= QUOTE_MAX_CHARS {
-        escaped
+    cut(&escape(value), QUOTE_MAX_CHARS)
+}
+
+/// Cuts `text` to at most `max` characters, the last one an ellipsis.
+fn cut(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        text.to_owned()
     } else {
-        let mut cut: String = escaped.chars().take(QUOTE_MAX_CHARS).collect();
+        let mut cut: String = text.chars().take(max.saturating_sub(1)).collect();
         cut.push('…');
         cut
     }
@@ -315,6 +363,11 @@ mod tests {
         let error = parse(&vec![b' '; MAX_BYTES + 1]).expect_err("too large");
         assert_eq!(error.problem, "the manifest is larger than 64 KiB");
         assert_eq!(error.position, None);
+    }
+
+    #[test]
+    fn man_01_limit_is_64_kib() {
+        assert_eq!(MAX_BYTES, 65_536);
     }
 
     #[test]
@@ -413,6 +466,29 @@ mod tests {
     }
 
     #[test]
+    fn man_03_layout_must_be_a_string() {
+        for layout in [
+            "{ single = {} }",
+            "{ single = [] }",
+            "1",
+            "[\"single\"]",
+            "\"Single\"",
+        ] {
+            let error = invalid(&format!(
+                "schema = 0\n[project]\nname = \"a\"\nlayout = {layout}\n"
+            ));
+            assert!(
+                error.problem.starts_with("`project.layout` is ")
+                    && error
+                        .problem
+                        .ends_with(", but must be \"single\" or \"monorepo\""),
+                "{layout}: {error:?}"
+            );
+            assert_eq!(error.position.map(|p| p.line), Some(4), "{layout}");
+        }
+    }
+
+    #[test]
     fn man_03_name_is_required() {
         let error = invalid("schema = 0\n[project]\n");
         assert!(error.problem.contains("name"), "{error:?}");
@@ -484,8 +560,34 @@ mod tests {
         ));
         assert!(!error.problem.chars().any(char::is_control), "{error:?}");
         assert!(error.problem.contains("\\u{1b}"), "{error:?}");
-        assert!(!error.problem.contains(&"x".repeat(100)), "{error:?}");
-        assert!(error.problem.contains(&"x".repeat(90)), "{error:?}");
+        // The escaped key, `\u{1b}` and 300 x, becomes 99 characters and `…`.
+        let quoted = error.problem.split('`').nth(1).unwrap_or_default();
+        assert_eq!(quoted.chars().count(), 100, "{error:?}");
+        assert!(quoted.ends_with('…'), "{error:?}");
+    }
+
+    #[test]
+    fn prj_05_a_backtick_in_a_key_does_not_lift_the_cap() {
+        let key = format!("{}`{}", "Q".repeat(120), "Z".repeat(180));
+        let error = invalid(&format!(
+            "schema = 0\n[project]\nname = \"a\"\n\"{key}\" = 1\n"
+        ));
+        assert!(error.problem.starts_with("unknown field `"), "{error:?}");
+        assert!(error.problem.contains(&"Q".repeat(99)), "{error:?}");
+        assert!(!error.problem.contains('Z'), "{error:?}");
+    }
+
+    #[test]
+    fn prj_05_whole_message_is_bounded() {
+        for manifest in [
+            format!("schema = 0\nproject = \"{}\"\n", "A".repeat(500)),
+            format!("schema = 0\n[project]\nname = [\"{}\"]\n", "B".repeat(500)),
+        ] {
+            let error = invalid(&manifest);
+            assert!(error.problem.chars().count() <= 300, "{error:?}");
+            assert!(!error.problem.contains(&"A".repeat(101)), "{error:?}");
+            assert!(!error.problem.contains(&"B".repeat(101)), "{error:?}");
+        }
     }
 
     #[test]

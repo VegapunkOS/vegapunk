@@ -50,7 +50,7 @@ An invalid manifest is reported with its path, the line and column when they are
 error: invalid manifest .vegapunk/project.toml:1:10: schema 1 is not supported; this version reads schema 0
 ```
 
-Messages never reproduce lines of the manifest. Keys and values quoted in a message have control characters escaped and are cut to 100 characters.
+Messages never reproduce lines of the manifest. Keys and values quoted in a message have control characters escaped and are cut to at most 100 characters, and a whole message to at most 300.
 
 ### Compatibility
 
@@ -149,8 +149,8 @@ A layout recorded in the manifest always wins over detection. Detection does not
 
 ### Limits and gaps
 
-- Detection lists at most **100,000** directory entries. Every listed entry counts, hidden and skipped ones included.
-- It reads at most **1 MiB** from a file whose contents it checks.
+- Detection examines at most **100,000** directory entries. Every listed entry counts, hidden and skipped ones included, and so do the entries of a directory that fails partway. It reads one entry more to learn that a directory goes past the limit. The project's own `.vegapunk` does not count, so `vegapunk project` sees the same budget as the `vegapunk init` that created it.
+- It reads at most **1 MiB** from a file whose contents it checks, plus one byte to tell a larger file.
 
 A limit never fails a command. Detection is **incomplete**, and the report names each gap, when something could hide a project marker or a workspace declaration:
 

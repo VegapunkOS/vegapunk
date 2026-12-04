@@ -337,6 +337,21 @@ mod tests {
     }
 
     #[test]
+    fn s001_cli_05_usage_errors_escape_controls_a_parse_left_raw() {
+        // Arguments reach clap escaped (cli.rs); this is the second line of
+        // defense for any usage error built from raw text.
+        let raw = clap::Command::new("vegapunk").error(
+            clap::error::ErrorKind::InvalidValue,
+            "bad \u{1b}[31m value\u{9b}\nsecond\tline",
+        );
+        let shown = Error::Usage(raw).to_string();
+        assert!(
+            shown.contains("bad \\u{1b}[31m value\\u{9b}\nsecond\tline"),
+            "{shown:?}"
+        );
+    }
+
+    #[test]
     fn cli_07_output_error_exposes_its_io_source() {
         let error = Error::Output(io::Error::other("disk full"));
         let source = std::error::Error::source(&error).expect("a source");

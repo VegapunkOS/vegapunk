@@ -341,7 +341,7 @@ fn fs_01_det_01_hostile_trees() {
     if readable {
         eprintln!("skipped the unreadable-directory part: permissions do not stop this user");
     } else {
-        assert!(stdout.contains("\n  could not list: secret\n"), "{stdout}");
+        assert!(stdout.contains("\n  could not read: secret\n"), "{stdout}");
         assert!(stdout.contains("\nDetection: incomplete\n"), "{stdout}");
     }
 }
@@ -352,10 +352,14 @@ fn fs_02_non_utf8_names_are_shown_lossily_in_byte_order() {
     use std::ffi::OsStr;
     use std::os::unix::ffi::OsStrExt;
     let dir = project_dir(&[]);
-    for name in [b"x\xff".as_slice(), b"x\xfe".as_slice()] {
+    // Both names show as "x\u{fffd}"; byte order puts 0xfe, with Go, first.
+    for (name, marker) in [
+        (b"x\xff".as_slice(), "Cargo.toml"),
+        (b"x\xfe".as_slice(), "go.mod"),
+    ] {
         let component = dir.path().join(OsStr::from_bytes(name));
         fs::create_dir(&component).unwrap();
-        fs::write(component.join("Cargo.toml"), "").unwrap();
+        fs::write(component.join(marker), "").unwrap();
     }
     let output = run_in(dir.path(), &["project", "--json"]);
     assert_eq!(output.status.code(), Some(0));
@@ -365,9 +369,31 @@ fn fs_02_non_utf8_names_are_shown_lossily_in_byte_order() {
         Some(&"x\u{fffd}".into())
     );
     assert_eq!(
-        value.pointer("/components/1/path"),
-        Some(&"x\u{fffd}".into())
+        value.pointer("/components/0/technologies/0/name"),
+        Some(&"Go".into())
     );
+    assert_eq!(
+        value.pointer("/components/1/technologies/0/name"),
+        Some(&"Rust".into())
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn ini_02_non_utf8_directory_name_needs_name() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    let parent = tempfile::tempdir().unwrap();
+    let dir = parent.path().join(OsStr::from_bytes(b"a\xffb"));
+    fs::create_dir(&dir).unwrap();
+    let output = run_in(&dir, &["init"]);
+    assert_eq!(output.status.code(), Some(2), "{}", text(&output.stderr));
+    assert!(
+        text(&output.stderr).contains("it is not valid UTF-8"),
+        "{}",
+        text(&output.stderr)
+    );
+    assert!(!dir.join(".vegapunk").exists());
 }
 
 /// A directory named `name` inside a temporary directory, so that the
@@ -633,10 +659,15 @@ fn prj_01_project_matches_init_report() {
         text(&init.stdout).strip_prefix("Created .vegapunk/project.toml\n\n"),
         Some(text(&project.stdout).as_str())
     );
-    let json = run_in(&dir, &["project", "--json"]);
-    assert_success(&json);
-    serde_json::from_slice::<serde_json::Value>(&json.stdout).expect("JSON");
     assert_eq!(snapshot(&dir), before);
+
+    let (_parent, dir) = named_dir("acme");
+    tree(&dir, PNPM);
+    let init = run_in(&dir, &["init", "--json"]);
+    let project = run_in(&dir, &["project", "--json"]);
+    assert_success(&init);
+    assert_success(&project);
+    assert_eq!(text(&init.stdout), text(&project.stdout));
 }
 
 #[test]
@@ -719,6 +750,39 @@ fn ini_06_read_only_directory_fails_with_3_and_leaves_nothing() {
         text(&output.stderr)
     );
     assert_eq!(after, before);
+}
+
+#[test]
+fn ini_06_failure_after_creating_the_directory_leaves_nothing() {
+    // With umask 0777, `.vegapunk` is created without permissions, so writing
+    // the temporary file inside it fails after the directory exists.
+    let (_parent, dir) = named_dir("acme");
+    tree(&dir, &[("Cargo.toml", "")]);
+    let before = snapshot(&dir);
+    let mut command = Command::new("/bin/sh");
+    command
+        .arg("-c")
+        .arg("umask 0777 && exec \"$0\" init")
+        .arg(env!("CARGO_BIN_EXE_vegapunk"))
+        .env_clear()
+        .current_dir(&dir);
+    if std::env::var_os("LLVM_PROFILE_FILE").is_some() {
+        // Under coverage tools, the umask would make the profile unreadable.
+        command.env("LLVM_PROFILE_FILE", "/dev/null");
+    }
+    let output = command.output().expect("the shell should start");
+    if output.status.code() == Some(0) {
+        eprintln!("skipped: permissions do not stop this user (root?)");
+        return;
+    }
+    assert_runtime_error(&output);
+    let stderr = text(&output.stderr);
+    assert!(
+        stderr.contains("could not create .vegapunk/project.toml.tmp"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("left behind"), "{stderr}");
+    assert_eq!(snapshot(&dir), before);
 }
 
 #[cfg(target_os = "linux")]

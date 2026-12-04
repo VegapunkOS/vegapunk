@@ -5,7 +5,7 @@ use std::io::{self, Write};
 
 use serde::Serialize;
 
-use crate::detect::{Component, Detected, Detection, GapKind, Reason, RelPath};
+use crate::detect::{Component, Detected, Detection, GapKind, Reason, RelPath, is_pattern_marker};
 use crate::error::Error;
 use crate::files::LIMITS;
 use crate::manifest::{Layout, PATH, SCHEMA};
@@ -163,10 +163,17 @@ fn rows(components: &[Component]) -> String {
     for (component, path) in components.iter().zip(&paths) {
         for (index, technology) in component.technologies.iter().enumerate() {
             let first = if index == 0 { path.as_str() } else { "" };
+            // Name markers are few, so all are shown; pattern markers such as
+            // `*.tf` can be many, so the first is shown with a count.
+            let shortened = technology
+                .evidence
+                .iter()
+                .any(|path| is_pattern_marker(path.file_name()));
             let evidence = match technology.evidence.as_slice() {
-                [] => String::new(),
-                [only] => show(only),
-                [first, rest @ ..] => format!("{} (+{} more)", show(first), rest.len()),
+                [first, rest @ ..] if shortened && !rest.is_empty() => {
+                    format!("{} (+{} more)", show(first), rest.len())
+                }
+                all => list(all),
             };
             text.push_str(&format!(
                 "  {first:<path_width$}{:<name_width$}{evidence}\n",
@@ -186,7 +193,7 @@ fn gaps(detection: &Detection) -> String {
                 GapKind::EntryLimit => {
                     format!("stopped at {} entries in", thousands(LIMITS.entries))
                 }
-                GapKind::Unreadable => "could not list".to_owned(),
+                GapKind::Unreadable => "could not read".to_owned(),
                 GapKind::TooLarge => "too large to read".to_owned(),
                 GapKind::Unparsable => "could not parse".to_owned(),
             };
@@ -489,6 +496,34 @@ mod tests {
     }
 
     #[test]
+    fn prj_02_numbers_are_grouped_by_thousands() {
+        assert_eq!(thousands(7), "7");
+        assert_eq!(thousands(1_000), "1,000");
+        assert_eq!(thousands(100_000), "100,000");
+        assert_eq!(thousands(1_234_567), "1,234,567");
+    }
+
+    #[test]
+    fn prj_02_name_markers_are_all_listed() {
+        let detection = detect(&[
+            "Dockerfile",
+            "compose.yaml",
+            "Containerfile",
+            "infra/b.tf",
+            "infra/a.tf",
+        ]);
+        let text = text(&report("a", None, &detection));
+        assert!(
+            text.contains("Containers   Containerfile, Dockerfile, compose.yaml\n"),
+            "{text}"
+        );
+        assert!(
+            text.contains("Terraform    infra/a.tf (+1 more)\n"),
+            "{text}"
+        );
+    }
+
+    #[test]
     fn prj_02_gaps_are_listed() {
         let mut listing = Listing {
             markers: vec![path("Cargo.toml"), path("package.json")],
@@ -517,7 +552,7 @@ mod tests {
             text.ends_with(
                 "\nDetection: incomplete\n\
                  \x20 stopped at 100,000 entries in: big\n\
-                 \x20 could not list: secret\n\
+                 \x20 could not read: secret\n\
                  \x20 too large to read: Cargo.toml\n\
                  \x20 could not parse: package.json\n"
             ),
@@ -678,16 +713,20 @@ mod tests {
         let detection = analyze(&Listing {
             markers: vec![
                 RelPath::from_bytes(b"a\xff/Cargo.toml".to_vec()),
-                RelPath::from_bytes(b"a\xfe/Cargo.toml".to_vec()),
+                RelPath::from_bytes(b"a\xfe/go.mod".to_vec()),
             ],
             ..Listing::default()
         });
+        // Both paths show as "a\u{fffd}"; byte order puts 0xfe, with Go, first.
         let text = text(&report("x", Some(Layout::Monorepo), &detection));
-        assert_eq!(text.matches("a\u{fffd}/Cargo.toml").count(), 2, "{text}");
+        let go = text.find("a\u{fffd}/go.mod").unwrap_or(usize::MAX);
+        let rust = text.find("a\u{fffd}/Cargo.toml").unwrap_or(usize::MAX);
+        assert!(go < rust && rust < usize::MAX, "{text}");
         let value: serde_json::Value =
             serde_json::from_str(&json(&report("x", Some(Layout::Monorepo), &detection))).unwrap();
         assert_eq!(at(&value, "/components/0/path"), "a\u{fffd}");
-        assert_eq!(at(&value, "/components/1/path"), "a\u{fffd}");
+        assert_eq!(at(&value, "/components/0/technologies/0/name"), "Go");
+        assert_eq!(at(&value, "/components/1/technologies/0/name"), "Rust");
     }
 
     #[test]
@@ -725,7 +764,7 @@ mod tests {
         assert!(
             message.contains(
                 "\nDetection is incomplete, so a project or a workspace file could be missing:\n\
-                 \x20 could not list: secret\n\
+                 \x20 could not read: secret\n\
                  Found so far:\n\
                  \x20 .   Rust   Cargo.toml\n"
             ),

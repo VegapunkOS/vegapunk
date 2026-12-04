@@ -50,7 +50,7 @@ Date: 2026-12-04. Performed by the author, not an independent reviewer. Each sta
 
 Gaps found and closed during the audit:
 
-- "A directory name that is not valid UTF-8 is a usage error" had no test. Added `ini_02_name_that_is_not_utf8_is_invalid`, which fails when the classification is mutated.
+- "A directory name that is not valid UTF-8 is a usage error" had no test. Added `ini_02_name_that_is_not_utf8_is_invalid`, which fails when the classification is mutated. **Corrected after the code review (finding 8):** that test passes the name through `--name`, not as a directory name. `ini_02_non_utf8_directory_name_needs_name` now covers the directory, on Linux only, because macOS does not allow such names.
 - "With standard output closed, `init` still creates the manifest" had no test. Checked by hand: `vegapunk init >&-` in an empty directory exited 0 and wrote the manifest. It is a documented known limitation, not a guarantee.
 
 Every relative link and heading anchor in the tracked Markdown files resolves (checked with a short script, not committed).
@@ -104,10 +104,10 @@ The author executed the tasks in one session and recorded each deviation from `t
 | Before 1 | `escape` lives in `src/text.rs`, shared by the domain and interface modules, instead of `report::escape`: the manifest diagnostics (task 1) need it before the report exists (task 5). | One function moves. |
 | 1 | `render` writes the keys in code and only the name through `toml::Value::String`'s `Display`, instead of `toml::to_string` of a struct, whose `Result` cannot fail here but would need an unwrap or a silent fallback. Escaping is still the `toml` crate's. | One function. |
 | 3 | `tests/supply_chain.rs` gets no `disallowed_methods` allowance: it calls no `std::fs` function. | One line when it starts using files. |
-| 3 | A root `Cargo.toml` or `package.json` that cannot be opened or read is gap kind `unreadable`. | A new gap kind in a 0.x JSON format. |
-| 4 | No test injects a failure between `create_dir` and the rename: the standard library offers no seam without a test-only hook. Clean-up is tested through `Created::undo` and, in task 7, through a failing report writer. | A defect in `create_manifest`'s internal error path would show only in review. |
+| 3 | A root `Cargo.toml` or `package.json` that cannot be opened or read is gap kind `unreadable`. After the code review, its text is `could not read`, for files and directories alike. | A new gap kind in a 0.x JSON format. |
+| 4 | No test injects a failure between `create_dir` and the rename: the standard library offers no seam without a test-only hook. **Wrong:** the code review (finding 6) showed that `umask 0777` is such a seam, and that the untested path claimed files were left behind that were never created. Fixed and tested by `ini_06_failure_after_creating_the_directory_leaves_nothing`. | It did cost a wrong diagnostic. |
 | 5 | The plan's sample report listed components unsorted; the sorting rule in the same section wins, and the sample was corrected. | None. |
-| 5 | "(+N more)" applies to any technology with several evidence files, not only pattern markers. JSON still lists them all. | One condition. |
+| 5 | "(+N more)" applies to any technology with several evidence files, not only pattern markers. **Reverted after the code review (finding 8):** it hid names such as `Containerfile` beside `Dockerfile`. Only pattern markers are shortened now, as plan D-06 says. | One condition. |
 | 5 | Report wording settled here: `single, recorded in .vegapunk/project.toml`, `Components: none detected`, the four gap lines, and `Found so far:` in the incomplete-layout message. | Wording changes before v0.1. |
 | 5 | Tests read JSON through `Value::pointer`: clippy's indexing lint applies to tests, and relaxing it would weaken a gate. | None. |
 | 6 | Spec 000's `cli_04_usage_error_has_the_documented_layout` now expects `Usage: vegapunk [COMMAND]`, the usage line clap prints once commands exist. | A documented usage line changes. |
@@ -118,7 +118,7 @@ The author executed the tasks in one session and recorded each deviation from `t
 
 ## 5. Acceptance criteria
 
-Status as of commit `0c86c5b`, before the code review. "Pass" means the named tests passed in `scripts/check` (exit code 0, 178 tests) on macOS arm64; Linux-only tests run only in CI, which has not run for this branch.
+Status before the code review, as recorded at commit `4662219`. Section 7 records what the review refuted and how each was fixed; section 8 has the status after the fixes. "Pass" means the named tests passed in `scripts/check` (exit code 0, 178 tests) on macOS arm64; Linux-only tests run only in CI, which has not run for this branch.
 
 | AC | Status | Evidence |
 |---|---|---|
@@ -140,3 +140,50 @@ Status as of commit `0c86c5b`, before the code review. "Pass" means the named te
 | AC-016 | Pass | `ini_08_name_is_checked_before_existing_dir`, `ini_08_existing_dir_is_checked_before_layout` |
 | AC-017 | Pass | `ini_06_failed_report_write_removes_everything`, `ini_06_failed_flush_removes_everything`; `ini_06_full_stdout_leaves_nothing_behind` is Linux-only and has not run yet |
 | AC-018 | Open | Evaluations, the code review, and the maintainer's decision on ADR-004 follow. |
+
+## 6. Evaluations
+
+### Mutation testing
+
+`cargo mutants` 27.1.0 on `src/manifest.rs`, `detect.rs`, `files.rs`, `report.rs`, `project.rs`, `cli.rs`, `text.rs`, and `error.rs`, with `-j 4`. Mutation runs skip `det_05_entry_limit`, the 100,001-file test, to keep each run short; the budget logic it exercises is also covered by small-limit unit tests in `src/files.rs`.
+
+- **Round 1** (commit `4662219`): 232 mutants, 192 caught, 3 timeouts, 23 unviable, 14 missed. The timeouts are mutants that remove a file-type check, so a test blocks on a FIFO; the suite detects them by not finishing.
+- **Response:** 9 tests added: limits match the documentation (two), errors other than "not found" in `expect_type` and `ensure_absent`, clean-up that names a file it could not remove and tolerates entries already gone, `RelPath` comparison, grouping of thousands, and escaping in `Error::Usage` as a second line of defense. `has_control` was removed: escaping arguments without control characters leaves them unchanged, so the re-parse is the same parse.
+- **Re-run of the 14:** 12 caught, 4 missed. The 4 cannot be observed by a test:
+
+| Mutant | Why it survives |
+|---|---|
+| `escaped_diagnostic`: the guard `again.kind() == error.kind()` replaced with `true` | No argument was found that makes the escaped parse report a different kind of error: escaping adds a backslash, which no command, option, or possible value contains. The guard protects against a future clap change. |
+| `describe`: `\|\|` replaced with `&&` in the device check | Creating a device file needs `mknod` as root. |
+| `sync_directory` replaced with `Ok(())` | Syncing only matters after a power loss. |
+| `Created::keep` replaced with `()` | `keep` does nothing by design: it consumes the creation handle. |
+
+### Coverage
+
+`cargo llvm-cov` 0.9.3, after the code-review fixes: 96.2% of lines and 96.6% of regions. Per file, lines: `text.rs` and `main.rs` 100%, `error.rs` 99.5%, `report.rs` 99.4%, `manifest.rs` 98.0%, `detect.rs` 94.9%, `files.rs` 94.5%, `project.rs` 94.0%, `cli.rs` 93.2%. The uncovered lines are failure branches without a reachable trigger (devices and sockets at the manifest path, an error partway through listing a directory, a clean-up failure after a failed write), the fallback of `escaped_diagnostic`, the unreachable dispatch arm, `const fn` marker constructors evaluated at compile time, and lines in tests that run only as root.
+
+The first coverage run crashed `llvm-profdata`: `ini_06_failure_after_creating_the_directory_leaves_nothing` runs the binary with `umask 0777`, so its coverage profile was written without permissions. Under coverage, that test now sends the child's profile to `/dev/null`.
+
+## 7. Code review, round 1
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-04 |
+| Reviewer | Codex CLI 0.169.1 (`codex exec`, no network), the same model family that reviewed the spec, different from the author's |
+| Target | Commit `4662219`, the change `43a16ce..4662219` |
+| Rounds | Up to two (plan D-12). Round 1 found a blocker and majors, so round 2 verifies the fixes. |
+
+The reviewer ran `scripts/check --offline` (exit 0, 178 tests), replayed the CI smoke step, and probed the binary and the lints in scratch copies. **The fixes below were written by the author and are not re-verified until round 2.**
+
+| # | Severity | Finding | Disposition |
+|---|---|---|---|
+| 1 | Blocker | The CI smoke step expects `Usage: vegapunk`; the binary prints `Usage: vegapunk [COMMAND]`. CI would fail. | Fixed. The step expects the new line and also runs `init` and `project` in a fresh directory with an empty environment. Replayed locally: the old check fails, the new step passes. |
+| 2 | Major | `layout = { single = {} }` and `{ single = [] }` were accepted as `single`, because serde reads a one-key table as an enum variant. | Fixed. `layout` is read as any value and must be exactly the string `"single"` or `"monorepo"`. `man_03_layout_must_be_a_string`. |
+| 3 | Major | The `.vegapunk` that `init` creates took one entry of the budget, so at the limit `project` could report something other than what `init` printed. | Fixed. The project's own `.vegapunk` is not counted (001-DET-05 amended). `det_05_own_directory_does_not_count`; `prj_01_project_matches_init_report` now also compares the JSON reports. |
+| 4 | Major | The lint exemption of `src/files.rs` also lifted the process and network bans there; `chown` and `set_current_dir` were not banned. | Fixed. `s001_cli_04_files_module_starts_no_process_and_uses_no_network` fails if the module's code names a process or network API (checked with a scratch `Command`). `clippy.toml` bans `chown`, `fchown`, `lchown`, `chroot`, and `set_current_dir`. `AGENTS.md` and `architecture.md` no longer overstate the lint. |
+| 5 | Minor | The walk reads one entry more than the limit, a directory that fails partway used up no budget, and size checks read one byte more than documented. | Fixed. A failing directory's listed entries now count. The documents state the extra entry and byte. |
+| 6 | Minor | A failure after creating `.vegapunk`, for example under `umask 0777`, reported files as left behind that were never created; the rollback path had no effective test. | Fixed. `Created` records the one file it created. `ini_06_failure_after_creating_the_directory_leaves_nothing`. Section 4, task 4, corrected. |
+| 7 | Minor | A backtick in an unknown key defeated the 100-character cap, and the cap allowed 101 characters with the ellipsis. | Fixed, with a related case found while fixing it: a long string where the `[project]` table belongs was quoted in full. Unknown-key messages are split exactly, every quoted part is cut to at most 100 characters, and a whole message to at most 300. The message no longer names an internal Rust type. Three `prj_05_*` tests. |
+| 8 | Minor | "(+N more)" hid exact-name markers; an unreadable file was reported as "could not list"; the two lossy-path tests could not tell order apart; the non-UTF-8 evidence in section 2 used `--name`, not a directory. | Fixed. Only pattern markers are shortened; the text is `could not read`; both tests now give the two paths different technologies; a Linux-only test covers a non-UTF-8 directory name; section 2 corrected. |
+
+The reviewer refuted AC-006 (finding 3), AC-013 (finding 1), and AC-014 (findings 4, 5, 7, 8) at `4662219`, confirmed AC-001 to AC-005, AC-007 to AC-012, and AC-015 to AC-017, and left AC-018 open.

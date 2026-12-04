@@ -52,4 +52,9 @@ disallowed-methods = [
     { path = "std::path::Path::canonicalize", reason = "File access goes through src/files.rs (Spec 001 plan D-10)" },
     { path = "std::path::Path::read_link", reason = "File access goes through src/files.rs (Spec 001 plan D-10)" },
     { path = "std::os::unix::fs::symlink", reason = "File access goes through src/files.rs (Spec 001 plan D-10)" },
+    { path = "std::os::unix::fs::chown", reason = "File access goes through src/files.rs (Spec 001 plan D-10)" },
+    { path = "std::os::unix::fs::fchown", reason = "File access goes through src/files.rs (Spec 001 plan D-10)" },
+    { path = "std::os::unix::fs::lchown", reason = "File access goes through src/files.rs (Spec 001 plan D-10)" },
+    { path = "std::os::unix::fs::chroot", reason = "File access goes through src/files.rs (Spec 001 plan D-10)" },
+    { path = "std::env::set_current_dir", reason = "Commands work in the directory they were started in (Spec 001)" },
 ]

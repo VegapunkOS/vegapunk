@@ -113,8 +113,8 @@ Detection: complete
 ```
 
 - **Layout** is one of: a layout `recorded in .vegapunk/project.toml`; a layout `detected from` its evidence; `undecided: no projects found yet, nothing to decide`; or `undecided:` with the reason, followed by how to record a decision in the manifest.
-- **Components** lists each component with its technologies and the files that prove them. When a technology has several files, the first is shown with the count of the others. Without markers, the line reads `Components: none detected`.
-- **Detection** is `complete`, or `incomplete` followed by one line per gap: `stopped at 100,000 entries in: <directory>`, `could not list: <directory>`, `too large to read: <file>`, or `could not parse: <file>`.
+- **Components** lists each component with its technologies and the files that prove them. Files matched by a pattern, such as `*.tf`, are shortened to the first with the count of the others. Without markers, the line reads `Components: none detected`.
+- **Detection** is `complete`, or `incomplete` followed by one line per gap: `stopped at 100,000 entries in: <directory>`, `could not read: <path>`, `too large to read: <file>`, or `could not parse: <file>`.
 
 ### JSON report
 

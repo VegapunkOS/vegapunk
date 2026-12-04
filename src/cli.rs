@@ -111,14 +111,11 @@ where
 ///
 /// The parse of the arguments as given decides the outcome. Its rendered text
 /// cannot be escaped afterwards, because clap's own line breaks look like
-/// those of the arguments. So when an argument holds a control character, the
-/// arguments are parsed again with every control character escaped, and that
-/// text is shown if it reports the same kind of error. Otherwise a message of
-/// our own names the error kind and lists the escaped arguments.
+/// those of the arguments. So the arguments are parsed again with every
+/// control character escaped, and that text is shown if it reports the same
+/// kind of error; without control characters, it is the same parse. Otherwise
+/// a message of our own names the error kind and lists the escaped arguments.
 fn escaped_diagnostic(error: clap::Error, args: &[OsString]) -> clap::Error {
-    if !args.iter().any(|arg| has_control(arg)) {
-        return error;
-    }
     let escaped: Vec<OsString> = args.iter().map(|arg| escape_arg(arg)).collect();
     match command().try_get_matches_from(&escaped) {
         Err(again) if again.kind() == error.kind() => again,
@@ -134,14 +131,6 @@ fn escaped_diagnostic(error: clap::Error, args: &[OsString]) -> clap::Error {
             )
         }
     }
-}
-
-/// True if an argument holds a control character. Bytes that are not valid
-/// UTF-8 are never ASCII, so only the valid parts can hold one.
-fn has_control(arg: &OsStr) -> bool {
-    arg.as_bytes()
-        .utf8_chunks()
-        .any(|chunk| chunk.valid().chars().any(char::is_control))
 }
 
 /// Escapes every control character in an argument, keeping bytes that are

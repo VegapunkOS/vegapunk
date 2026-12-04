@@ -48,4 +48,9 @@ jobs:
           version_output=$(env -i "$bin" --version)
           test "$version_output" = "vegapunk $version"
           help_output=$(env -i "$bin" --help)
-          grep -q '^Usage: vegapunk$' <<< "$help_output"
+          grep -q '^Usage: vegapunk \[COMMAND\]$' <<< "$help_output"
+          # Spec 001: create and read a manifest in a fresh directory.
+          project_dir=$(mktemp -d)
+          (cd "$project_dir" && env -i "$bin" init --name smoke --layout single > /dev/null)
+          report=$(cd "$project_dir" && env -i "$bin" project --json)
+          grep -q '"name": "smoke"' <<< "$report"

@@ -21,7 +21,7 @@ Instructions for coding agents working on Vegapunk. This file is an entry point.
 | `src/cli.rs` | Argument parsing and dispatch |
 | `src/project.rs` | What `vegapunk init` and `vegapunk project` do |
 | `src/manifest.rs`, `src/detect.rs` | The manifest and the detection rules. No I/O. |
-| `src/files.rs` | The only module that touches the filesystem (enforced by `clippy.toml`) |
+| `src/files.rs` | The only module that touches the filesystem. `clippy.toml` bans the standard library's file functions elsewhere, and a test keeps processes and networking out of this module. |
 | `src/report.rs`, `src/text.rs` | The text and JSON reports, and escaping of untrusted text |
 | `src/error.rs` | `Error` and `Status`, the only place exit codes are defined |
 | `clippy.toml`, `deny.toml` | Lint configuration, forbidden types, and dependency policy |

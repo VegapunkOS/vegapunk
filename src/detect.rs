@@ -401,6 +401,14 @@ pub fn is_marker(file_name: &[u8]) -> bool {
     find(file_name).is_some()
 }
 
+/// True if a file with this name is a marker only through a pattern, such
+/// as `main.tf` through `*.tf`. Reports shorten such evidence, which can run
+/// to many files (plan D-06).
+#[must_use]
+pub fn is_pattern_marker(file_name: &[u8]) -> bool {
+    find(file_name).is_some_and(|marker| matches!(marker.pattern, Pattern::Extension(_)))
+}
+
 /// Classifies a listing (001-DET-03, 001-DET-04).
 #[must_use]
 pub fn analyze(listing: &Listing) -> Detection {
@@ -523,6 +531,14 @@ mod tests {
             kind,
             path: path(at),
         }
+    }
+
+    #[test]
+    fn det_02_pattern_markers_are_told_apart() {
+        assert!(is_pattern_marker(b"main.tf"));
+        assert!(is_pattern_marker(b"App.sln"));
+        assert!(!is_pattern_marker(b"Dockerfile"));
+        assert!(!is_pattern_marker(b"README.md"));
     }
 
     #[test]
@@ -813,6 +829,17 @@ mod tests {
         assert_eq!(
             detection.evidence,
             paths(&["lerna.json", "pnpm-workspace.yaml"])
+        );
+    }
+
+    #[test]
+    fn det_06_paths_compare_with_the_root_first() {
+        assert!(RelPath::root() < path("-x"));
+        assert!(path("-x") > RelPath::root());
+        assert!(path("a") < path("b"));
+        assert_eq!(
+            RelPath::root().partial_cmp(&RelPath::root()),
+            Some(Ordering::Equal)
         );
     }
 
