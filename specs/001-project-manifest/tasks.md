@@ -505,7 +505,7 @@ In the property test `rob_01_rob_03_cli_05_arbitrary_arguments`, add `prop_assum
 
 ### Task 11 · PM-011 · Close-out
 
-- **Status:** In progress
+- **Status:** Done locally, except steps 5 and 6, which wait on the maintainer (pushing for CI, and the decision on ADR-004)
 - **Depends on:** PM-009, PM-010
 - **Size:** M
 - **Covers:** AC-013, AC-018; the definition of done

@@ -149,14 +149,13 @@ Status before the code review, as recorded at commit `4662219`. Section 7 record
 
 - **Round 1** (commit `4662219`): 232 mutants, 192 caught, 3 timeouts, 23 unviable, 14 missed. The timeouts are mutants that remove a file-type check, so a test blocks on a FIFO; the suite detects them by not finishing.
 - **Response:** 9 tests added: limits match the documentation (two), errors other than "not found" in `expect_type` and `ensure_absent`, clean-up that names a file it could not remove and tolerates entries already gone, `RelPath` comparison, grouping of thousands, and escaping in `Error::Usage` as a second line of defense. `has_control` was removed: escaping arguments without control characters leaves them unchanged, so the re-parse is the same parse.
-- **Re-run of the 14:** 12 caught, 4 missed. The 4 cannot be observed by a test:
+- **Re-run of the 14:** 13 of them still existed; `has_control`'s went with the function. The author's filters matched 16 mutants, those 13 and 3 others: 12 caught, 4 missed. Round 2 of the code review re-ran the 13 and one more guard mutant: 10 caught, 4 missed.
+- **The 4 survivors.** The author first called all four unobservable. Round 2 of the code review refuted two: a test can use `/dev/null` as a device, and `umask 0444` makes the directory sync fail. Both now have tests (`fs_01_devices_are_named`, `ini_06_failed_sync_leaves_nothing`), and a re-run caught both mutants. Two remain:
 
 | Mutant | Why it survives |
 |---|---|
-| `escaped_diagnostic`: the guard `again.kind() == error.kind()` replaced with `true` | No argument was found that makes the escaped parse report a different kind of error: escaping adds a backslash, which no command, option, or possible value contains. The guard protects against a future clap change. |
-| `describe`: `\|\|` replaced with `&&` in the device check | Creating a device file needs `mknod` as root. |
-| `sync_directory` replaced with `Ok(())` | Syncing only matters after a power loss. |
-| `Created::keep` replaced with `()` | `keep` does nothing by design: it consumes the creation handle. |
+| `escaped_diagnostic`: the guard `again.kind() == error.kind()` replaced with `true` | No argument was found that makes the escaped parse report a different kind of error: escaping adds a backslash, which no command, option, or possible value contains. The guard protects against a future clap change. Round 2 agreed. |
+| `Created::keep` replaced with `()` | Equivalent: `keep` does nothing by design; it consumes the creation handle. Round 2 agreed. |
 
 ### Coverage
 
@@ -187,3 +186,50 @@ The reviewer ran `scripts/check --offline` (exit 0, 178 tests), replayed the CI 
 | 8 | Minor | "(+N more)" hid exact-name markers; an unreadable file was reported as "could not list"; the two lossy-path tests could not tell order apart; the non-UTF-8 evidence in section 2 used `--name`, not a directory. | Fixed. Only pattern markers are shortened; the text is `could not read`; both tests now give the two paths different technologies; a Linux-only test covers a non-UTF-8 directory name; section 2 corrected. |
 
 The reviewer refuted AC-006 (finding 3), AC-013 (finding 1), and AC-014 (findings 4, 5, 7, 8) at `4662219`, confirmed AC-001 to AC-005, AC-007 to AC-012, and AC-015 to AC-017, and left AC-018 open.
+
+## 8. Code review, round 2
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-04 |
+| Reviewer | Codex CLI 0.169.1, as in round 1 |
+| Target | Commit `9558f7b`, the fixes `4662219..9558f7b` |
+
+The reviewer reran `scripts/check --offline` (exit 0, 195 tests), reproduced the coverage figures and the round-1 mutation results exactly, and repeated its round-1 probes against the new binary.
+
+| Round-1 finding | Round 2 |
+|---|---|
+| 1. CI smoke step | Fixed |
+| 2. `layout` accepted tables | Fixed |
+| 3. `.vegapunk` used budget | Fixed: identical reports at 99,998 files, and the gap returns with one file more |
+| 4. Lint exemption lifted process and network bans | Partly fixed: the guard test stopped at the first `#[cfg(test)]`, so an earlier test-only item could hide code from it |
+| 5. Walk limits | Partly fixed: an entry whose type could not be read was not counted, so the budget a failing directory used depended on the entry's position |
+| 6. False clean-up message | Fixed |
+| 7. Quote cap | Partly fixed: one string value holding a backtick or an escaped quote was split into pieces, each under the cap but together over it |
+| 8. Report wording and tests | Fixed |
+
+New findings, all minor, and a nit:
+
+| # | Severity | Finding | Disposition |
+|---|---|---|---|
+| 1 | Minor | Finding 5's remainder, above. | Fixed. The listing goes on after such an entry and counts every entry; the directory still fails. Counting moved into `collect`, so a test can inject errors: `det_06_an_entry_whose_type_fails_counts_wherever_it_comes`. |
+| 2 | Minor | Finding 7's remainder, above. | Fixed. Messages that quote a string value, as well as unknown fields, are split from both ends, so a value is cut as a whole: `prj_05_one_quoted_value_is_cut_as_a_whole`. |
+| 3 | Minor | Finding 4's remainder, above. | Fixed. The guard scans everything before `#[cfg(test)] mod tests {` and checks that this marker appears once; the reviewer's bypass, a test-only constant above production code, now fails the test. |
+| 4 | Minor | The new JSON comparison in `prj_01_project_matches_init_report` no longer checked that `project --json` changes nothing. | Fixed: snapshots before and after. |
+| 5 | Nit | The plan still said `could not list: secret`; the mutation re-run count in section 6 was imprecise. | Fixed. Section 6 also records the two survivors the reviewer showed to be testable, now tested; the two `umask` tests check up front whether permissions apply, so a wrong success can no longer pass as "running as root". |
+
+**These fixes were written by the author after the last review round and have not been re-verified by an independent reviewer.** Plan D-12 allowed two rounds; a third needs the maintainer's decision.
+
+### Status of the acceptance criteria after the fixes
+
+All of `scripts/check` and `scripts/check --offline` pass locally on macOS arm64 at the commit that records this section (199 tests), and coverage after these fixes is 96.5% of lines and 96.9% of regions. Linux-only tests (`fs_02_non_utf8_names_are_shown_lossily_in_byte_order`, `ini_02_non_utf8_directory_name_needs_name`, `ini_06_full_stdout_leaves_nothing_behind`) have not run anywhere yet; they run in CI.
+
+| AC | Status |
+|---|---|
+| AC-001 to AC-005 | Pass; confirmed by both review rounds |
+| AC-006 | Pass after the fix to round-1 finding 3; confirmed by round 2 at the boundary |
+| AC-007 to AC-012 | Pass; confirmed by round 1 |
+| AC-013 | Partial: local gates pass, and the CI smoke step was replayed locally by the author and the reviewer. CI itself has not run; it needs the maintainer's authorization to push. |
+| AC-014 | Pass after the round-1 and round-2 fixes, which were not re-verified independently |
+| AC-015 to AC-017 | Pass; confirmed by round 1 |
+| AC-018 | Open: CI, and the maintainer's decision on ADR-004 |

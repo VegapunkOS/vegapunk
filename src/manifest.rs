@@ -259,21 +259,35 @@ fn from_toml(text: &str, error: &toml::de::Error) -> Invalid {
 /// Escapes a parser message, shortens everything quoted from the manifest,
 /// and bounds the whole message (001-PRJ-05).
 fn sanitize(message: &str) -> String {
-    let text = match unknown_field(message) {
-        Some((key, rest)) => format!("unknown field `{}`{}", quote(key), quote_parts(rest)),
+    let text = match quoted_value(message) {
+        Some((opening, value, rest)) => {
+            format!("{opening}{}{}", quote(value), quote_parts(rest))
+        }
         None => quote_parts(message),
     };
     cut(&text, MESSAGE_MAX_CHARS)
 }
 
-/// Splits serde's "unknown field `KEY`, expected ..." into the key and the
-/// rest. The key comes from the manifest and may itself hold backticks.
-fn unknown_field(message: &str) -> Option<(&str, &str)> {
-    let rest = message.strip_prefix("unknown field `")?;
-    let end = rest
-        .rfind("`, expected ")
-        .or_else(|| rest.rfind("`, there are no fields"))?;
-    Some((rest.get(..end)?, rest.get(end + 1..)?))
+/// Parser messages that quote one key or value from the manifest, with the
+/// text before it and the possible texts after it. The quoted text may itself
+/// hold the delimiters, so it is found from both ends.
+const QUOTING_MESSAGES: &[(&str, &[&str])] = &[
+    (
+        "unknown field `",
+        &["`, expected ", "`, there are no fields"],
+    ),
+    ("invalid type: string \"", &["\", expected "]),
+    ("invalid value: string \"", &["\", expected "]),
+];
+
+/// Splits a message from [`QUOTING_MESSAGES`] into its opening, the quoted
+/// key or value, and the rest, which starts with the closing delimiter.
+fn quoted_value(message: &str) -> Option<(&'static str, &str, &str)> {
+    QUOTING_MESSAGES.iter().find_map(|(opening, closings)| {
+        let rest = message.strip_prefix(opening)?;
+        let end = closings.iter().find_map(|closing| rest.rfind(closing))?;
+        Some((*opening, rest.get(..end)?, rest.get(end..)?))
+    })
 }
 
 /// Shortens every part of a message between backticks or double quotes,
@@ -575,6 +589,24 @@ mod tests {
         assert!(error.problem.starts_with("unknown field `"), "{error:?}");
         assert!(error.problem.contains(&"Q".repeat(99)), "{error:?}");
         assert!(!error.problem.contains('Z'), "{error:?}");
+    }
+
+    #[test]
+    fn prj_05_one_quoted_value_is_cut_as_a_whole() {
+        for value in [
+            format!("{}`{}", "A".repeat(80), "Z".repeat(80)),
+            format!("{}\\\"{}", "A".repeat(80), "Z".repeat(80)),
+        ] {
+            let error = invalid(&format!("schema = 0\nproject = \"{value}\"\n"));
+            let quoted = error
+                .problem
+                .strip_prefix("invalid type: string \"")
+                .and_then(|rest| rest.rsplit_once("\", expected "))
+                .map(|(quoted, _)| quoted)
+                .unwrap_or_default();
+            assert!(quoted.starts_with(&"A".repeat(80)), "{error:?}");
+            assert!(quoted.chars().count() <= 100, "{error:?}");
+        }
     }
 
     #[test]

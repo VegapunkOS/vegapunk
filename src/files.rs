@@ -346,33 +346,67 @@ enum Listed {
 /// In the project directory, `.vegapunk` is not counted: `init` reports a
 /// detection made before creating it, and `project` must find the same.
 fn list(directory: &Path, budget: usize, is_root: bool) -> Listed {
-    let reader = match fs::read_dir(directory) {
-        Ok(reader) => reader,
-        Err(error) => return Listed::Failed(error, 0),
-    };
+    match fs::read_dir(directory) {
+        Ok(reader) => collect(
+            reader.map(|entry| {
+                entry.map(|entry| {
+                    // `DirEntry::file_type` does not follow symbolic links.
+                    let kind = entry.file_type().map(|kind| {
+                        if kind.is_dir() {
+                            EntryKind::Directory
+                        } else if kind.is_file() {
+                            EntryKind::File
+                        } else {
+                            EntryKind::Other
+                        }
+                    });
+                    (entry.file_name().into_vec(), kind)
+                })
+            }),
+            budget,
+            is_root,
+        ),
+        Err(error) => Listed::Failed(error, 0),
+    }
+}
+
+/// A listed name and its type, or the error reading the type.
+type RawEntry = (Vec<u8>, std::io::Result<EntryKind>);
+
+/// The counting part of [`list`], apart from the filesystem so that tests
+/// can inject errors.
+fn collect(
+    raw: impl Iterator<Item = std::io::Result<RawEntry>>,
+    budget: usize,
+    is_root: bool,
+) -> Listed {
     let mut entries = Vec::new();
-    for entry in reader {
-        let entry = match entry {
+    let mut listed = 0;
+    let mut failure = None;
+    for entry in raw {
+        let (name, kind) = match entry {
             Ok(entry) => entry,
-            Err(error) => return Listed::Failed(error, entries.len()),
+            // The listing itself broke off: nothing after it can be read.
+            Err(error) => return Listed::Failed(error, listed),
         };
-        if is_root && entry.file_name() == DIRECTORY {
+        if is_root && name == DIRECTORY.as_bytes() {
             continue;
         }
-        if entries.len() == budget {
+        if listed == budget {
             return Listed::OverBudget;
         }
-        // `DirEntry::file_type` does not follow symbolic links.
-        let kind = match entry.file_type() {
-            Ok(kind) if kind.is_dir() => EntryKind::Directory,
-            Ok(kind) if kind.is_file() => EntryKind::File,
-            Ok(_) => EntryKind::Other,
-            Err(error) => return Listed::Failed(error, entries.len()),
-        };
-        entries.push(Entry {
-            name: entry.file_name().into_vec(),
-            kind,
-        });
+        listed += 1;
+        match kind {
+            Ok(kind) => entries.push(Entry { name, kind }),
+            // The directory fails, but listing goes on, so that the budget it
+            // uses does not depend on where this entry came (001-DET-06).
+            Err(error) => {
+                failure.get_or_insert(error);
+            }
+        }
+    }
+    if let Some(error) = failure {
+        return Listed::Failed(error, listed);
     }
     entries.sort_by(|a, b| a.name.cmp(&b.name));
     Listed::Entries(entries)
@@ -569,6 +603,42 @@ mod tests {
         let listing = walk(dir.path(), &limits).unwrap();
         assert!(listing.markers.is_empty());
         assert_eq!(listing.gaps, [gap(GapKind::EntryLimit, "a")]);
+    }
+
+    fn good(name: &str) -> std::io::Result<RawEntry> {
+        Ok((name.as_bytes().to_vec(), Ok(EntryKind::File)))
+    }
+
+    fn broken(name: &str) -> std::io::Result<RawEntry> {
+        Ok((
+            name.as_bytes().to_vec(),
+            Err(std::io::Error::other("vanished")),
+        ))
+    }
+
+    #[test]
+    fn det_06_an_entry_whose_type_fails_counts_wherever_it_comes() {
+        // The budget a failing directory uses must not depend on where the
+        // bad entry came in the listing (001-DET-06).
+        for order in [
+            [broken("x"), good("a"), good("b")],
+            [good("a"), broken("x"), good("b")],
+            [good("a"), good("b"), broken("x")],
+        ] {
+            assert!(matches!(
+                collect(order.into_iter(), 10, false),
+                Listed::Failed(_, 3)
+            ));
+        }
+        for order in [
+            [broken("x"), good("a"), good("b")],
+            [good("a"), good("b"), broken("x")],
+        ] {
+            assert!(matches!(
+                collect(order.into_iter(), 2, false),
+                Listed::OverBudget
+            ));
+        }
     }
 
     #[test]
@@ -773,7 +843,10 @@ mod tests {
         // The lint exemption at the top of this module also covers the
         // process and network bans of clippy.toml (001-CLI-04).
         let source = include_str!("files.rs");
-        let code = source.split("#[cfg(test)]").next().unwrap_or(source);
+        // Everything except this test module, wherever other test-only items are.
+        let marker = "#[cfg(test)]\nmod tests {";
+        assert_eq!(source.matches(marker).count(), 1);
+        let code = source.split(marker).next().unwrap_or(source);
         for banned in [
             "process::",
             "Command",
@@ -789,6 +862,12 @@ mod tests {
         ] {
             assert!(!code.contains(banned), "src/files.rs names {banned}");
         }
+    }
+
+    #[test]
+    fn fs_01_devices_are_named() {
+        let null = fs::symlink_metadata("/dev/null").unwrap();
+        assert_eq!(describe(null.file_type()), "a device");
     }
 
     #[test]

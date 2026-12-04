@@ -664,10 +664,12 @@ fn prj_01_project_matches_init_report() {
     let (_parent, dir) = named_dir("acme");
     tree(&dir, PNPM);
     let init = run_in(&dir, &["init", "--json"]);
+    let before = snapshot(&dir);
     let project = run_in(&dir, &["project", "--json"]);
     assert_success(&init);
     assert_success(&project);
     assert_eq!(text(&init.stdout), text(&project.stdout));
+    assert_eq!(snapshot(&dir), before);
 }
 
 #[test]
@@ -752,6 +754,18 @@ fn ini_06_read_only_directory_fails_with_3_and_leaves_nothing() {
     assert_eq!(after, before);
 }
 
+/// True if file permissions stop this user, as they do for anyone but root.
+/// Checked before a test runs, so that a wrong success cannot pass for root.
+fn permissions_apply() -> bool {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let probe = dir.path().join("probe");
+    fs::create_dir(&probe).expect("a directory");
+    fs::set_permissions(&probe, fs::Permissions::from_mode(0o333)).expect("chmod");
+    let blocked = fs::read_dir(&probe).is_err();
+    fs::set_permissions(&probe, fs::Permissions::from_mode(0o755)).expect("chmod back");
+    blocked
+}
+
 #[test]
 fn ini_06_failure_after_creating_the_directory_leaves_nothing() {
     // With umask 0777, `.vegapunk` is created without permissions, so writing
@@ -770,17 +784,48 @@ fn ini_06_failure_after_creating_the_directory_leaves_nothing() {
         // Under coverage tools, the umask would make the profile unreadable.
         command.env("LLVM_PROFILE_FILE", "/dev/null");
     }
-    let output = command.output().expect("the shell should start");
-    if output.status.code() == Some(0) {
+    if !permissions_apply() {
         eprintln!("skipped: permissions do not stop this user (root?)");
         return;
     }
+    let output = command.output().expect("the shell should start");
     assert_runtime_error(&output);
     let stderr = text(&output.stderr);
     assert!(
         stderr.contains("could not create .vegapunk/project.toml.tmp"),
         "{stderr}"
     );
+    assert!(!stderr.contains("left behind"), "{stderr}");
+    assert_eq!(snapshot(&dir), before);
+}
+
+#[test]
+fn ini_06_failed_sync_leaves_nothing() {
+    // With umask 0444, `.vegapunk` is created without read permission, so the
+    // manifest is written and renamed, but the directory cannot be opened to
+    // sync it (plan D-04, step 4).
+    let (_parent, dir) = named_dir("acme");
+    tree(&dir, &[("Cargo.toml", "")]);
+    let before = snapshot(&dir);
+    let mut command = Command::new("/bin/sh");
+    command
+        .arg("-c")
+        .arg("umask 0444 && exec \"$0\" init")
+        .arg(env!("CARGO_BIN_EXE_vegapunk"))
+        .env_clear()
+        .current_dir(&dir);
+    if std::env::var_os("LLVM_PROFILE_FILE").is_some() {
+        // Under coverage tools, the umask would make the profile unreadable.
+        command.env("LLVM_PROFILE_FILE", "/dev/null");
+    }
+    if !permissions_apply() {
+        eprintln!("skipped: permissions do not stop this user (root?)");
+        return;
+    }
+    let output = command.output().expect("the shell should start");
+    assert_runtime_error(&output);
+    let stderr = text(&output.stderr);
+    assert!(stderr.contains("could not sync .vegapunk"), "{stderr}");
     assert!(!stderr.contains("left behind"), "{stderr}");
     assert_eq!(snapshot(&dir), before);
 }
