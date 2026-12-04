@@ -1,0 +1,52 @@
+# Dependency policy, enforced by `cargo deny check` in scripts/check.
+# Rationale: specs/000-foundation/plan.md (D-08). Changing a rule needs an ADR.
+
+[graph]
+all-features = true
+
+[advisories]
+# Known vulnerabilities and unsound crates always fail the gate.
+# Unmaintained crates fail too, anywhere in the graph.
+unmaintained = "all"
+yanked = "deny"
+ignore = []
+
+[licenses]
+# Licenses compatible with distributing Vegapunk under Apache-2.0.
+# Adding a license to this list requires an ADR.
+allow = [
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "MIT",
+    "Unicode-3.0",
+    "Zlib",
+]
+confidence-threshold = 0.93
+# The allow-list is the policy, not an inventory of current dependencies.
+unused-allowed-license = "allow"
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+# Vegapunk has no network access and no async runtime (docs/security.md).
+# Lifting a ban is a deliberate ADR, never a side effect of adding a dependency.
+deny = [
+    { crate = "async-std", reason = "No async runtime until an ADR allows one" },
+    { crate = "curl", reason = "No network access until an ADR allows it" },
+    { crate = "hyper", reason = "No network access until an ADR allows it" },
+    { crate = "isahc", reason = "No network access until an ADR allows it" },
+    { crate = "reqwest", reason = "No network access until an ADR allows it" },
+    { crate = "smol", reason = "No async runtime until an ADR allows one" },
+    { crate = "tokio", reason = "No async runtime until an ADR allows one" },
+    { crate = "ureq", reason = "No network access until an ADR allows it" },
+]
+
+[sources]
+# crates.io only: no git dependencies and no other registries.
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

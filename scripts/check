@@ -1,0 +1,43 @@
+#!/bin/sh
+# Runs every quality gate, in order, stopping at the first failure.
+# CI runs this same script, with the same pinned toolchain and cargo-deny version.
+#
+# Usage: scripts/check [--offline]
+#   --offline  Check advisories against the cached database instead of fetching it.
+set -eu
+
+usage() {
+    echo "usage: scripts/check [--offline]" >&2
+    exit 2
+}
+
+offline=0
+case $# in
+    0) ;;
+    1) [ "$1" = "--offline" ] && offline=1 || usage ;;
+    *) usage ;;
+esac
+
+cd "$(dirname "$0")/.."
+
+if ! command -v cargo-deny >/dev/null 2>&1; then
+    echo "error: cargo-deny is not installed; run: cargo install --locked cargo-deny@0.22.3" >&2
+    exit 1
+fi
+
+gate() {
+    printf '\n==> %s\n' "$*"
+    "$@"
+}
+
+gate cargo fmt --all -- --check
+gate cargo clippy --all-targets --all-features --locked -- -D warnings
+gate cargo test --all-features --locked
+gate cargo build --release --locked
+if [ "$offline" -eq 1 ]; then
+    gate cargo deny --locked --offline check
+else
+    gate cargo deny --locked check
+fi
+
+printf '\nAll quality gates passed.\n'

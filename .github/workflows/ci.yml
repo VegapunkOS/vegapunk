@@ -1,0 +1,47 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  # Superseded pull-request runs are cancelled; every push to main finishes.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    name: Quality gates (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # Tier 1: Linux x86_64 and macOS arm64 (specs/000-foundation/plan.md, D-11).
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the toolchain pinned in rust-toolchain.toml
+        run: rustup toolchain install
+
+      - uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960 # v2.90.13
+        with:
+          tool: cargo-deny@0.22.3
+
+      - name: Run every quality gate
+        run: scripts/check
+
+      - name: Install from source and run with an empty environment
+        run: |
+          cargo install --locked --path . --root "$RUNNER_TEMP/vegapunk"
+          bin="$RUNNER_TEMP/vegapunk/bin/vegapunk"
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+          test "$(env -i "$bin" --version)" = "vegapunk $version"
+          env -i "$bin" --help | grep -q '^Usage: vegapunk$'
