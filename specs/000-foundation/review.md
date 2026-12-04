@@ -307,6 +307,20 @@ Codex (session `01a2412f-682f-7842-835b-8bd0880a2d06`) verified section 9.4. Y1,
 
 **Residual risk, not fixed:** source replacement in a `.cargo/config.toml`, for example vendoring crates.io into a local directory, would still display as crates.io. No such file exists in the repository, and adding one would show up in review.
 
+### 9.6 Fourth round, on commit `181f1e9`
+
+Codex (session `01a24133-b710-79e3-9bb7-b14ac74b947d`) verified Z1–Z3 by reproducing both earlier bypasses: **all resolved**. It then tried to bypass the new test. A Windows-only path dependency, a build dependency, a local procedural macro, a `[patch.crates-io]` path override, a local Git source, and an alternate registry were all caught, and a crates.io procedural macro passed as it should. It found these gaps:
+
+| # | Codex severity | Finding | Resolution | Evidence observed by the implementer |
+|---|---|---|---|---|
+| W1 | Major | An optional path dependency, enabled only by a feature, passed: `cargo tree` used the default features. | `--all-features` added. | Codex's fixture (`optional = true` plus a feature) now fails the test and names the crate. |
+| W2 | Major | A path dependency of another workspace member passed: only the root package was examined. | `--workspace` added. Any workspace member other than the root now fails the test until the exemption is extended deliberately. | Codex's fixture (a `member` with a path dependency) now fails the test and names both the member and the dependency. |
+| W3 | Minor | Confirmed the residual risk in section 9.5: `cargo vendor` with source replacement in `.cargo/config.toml` passes the full gate. | **Accepted, not fixed.** It requires adding a configuration file and a vendor directory, which review would see. Recorded in plan D-08. | — |
+| W4 | Minor | A newline in the checkout path makes the test fail falsely, because the output is split into lines. | **Accepted, not fixed.** It fails closed, and such paths are very unusual. | — |
+| W5 | Minor | Offline, with sources cached for the host only, the test fails because the all-targets graph needs other targets' sources. | Documented in the test and in `CONTRIBUTING.md`: run `cargo fetch --locked` once while online. The failure is closed and its message names the missing crate. | Documentation change only |
+
+The W1 and W2 fixes were verified by the implementer with Codex's own reproduction steps. No further Codex round was run.
+
 ## 10. Automated evaluations of commit `5a3719e`
 
 *Run by the implementer.*

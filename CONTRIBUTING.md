@@ -16,7 +16,7 @@ Vegapunk is pre-alpha. The project is still setting its foundations, so please o
    scripts/check
    ```
 
-   It runs formatting, clippy with warnings as errors, tests, a release build, and the dependency policy. Every step that resolves dependencies uses `--locked`. CI runs the same script on Linux and macOS. Without network access, use `scripts/check --offline`: every cargo command runs offline and advisories are checked against the cached database. The script refuses to run with any `cargo-deny` version other than the one CI uses.
+   It runs formatting, clippy with warnings as errors, tests, a release build, and the dependency policy. Every step that resolves dependencies uses `--locked`. CI runs the same script on Linux and macOS. Without network access, use `scripts/check --offline`: every cargo command runs offline and advisories are checked against the cached database. Run `cargo fetch --locked` once while online first, so the cache holds the sources for every target. The script refuses to run with any `cargo-deny` version other than the one CI uses.
 
 ## How changes are made
 

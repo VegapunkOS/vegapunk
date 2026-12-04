@@ -2,10 +2,15 @@
 //!
 //! `cargo-deny` rejects registries other than crates.io and Git sources, but it
 //! does not check path dependencies, which can point anywhere on disk. This test
-//! asks Cargo itself for every package in the graph, for all targets and for
-//! normal, build, and dev dependencies. Cargo prints a crates.io package as
-//! `name vX.Y.Z` and adds the source in parentheses for anything else, such as a
-//! path or a Git URL. Only Vegapunk itself may have a source shown.
+//! asks Cargo itself for every package in the graph: every workspace member, all
+//! features, all targets, and normal, build, and dev dependencies. Cargo prints a
+//! crates.io package as `name vX.Y.Z` and adds the source in parentheses for
+//! anything else, such as a path or a Git URL. Only Vegapunk itself may have a
+//! source shown, so adding a workspace member also fails this test until the
+//! exemption is extended deliberately.
+//!
+//! Working offline needs the sources for every target in Cargo's cache: run
+//! `cargo fetch --locked` once while online.
 
 // This test starts Cargo; the ban on starting processes applies to Vegapunk itself.
 #![allow(clippy::disallowed_types)]
@@ -19,6 +24,8 @@ fn package_lines() -> Vec<String> {
         .args([
             "tree",
             "--locked",
+            "--workspace",
+            "--all-features",
             "--edges",
             "normal,build,dev",
             "--target",
