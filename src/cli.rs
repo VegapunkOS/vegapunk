@@ -1,12 +1,13 @@
 //! Command-line interface: argument parsing and dispatch.
 
 use std::ffi::OsString;
-use std::io::{self, Write};
+use std::io::Write;
 
 use clap::Command;
 use clap::error::ErrorKind;
 
 use crate::error::{Error, Status};
+use crate::report;
 
 /// The command-line definition. Vegapunk has no commands yet, only `--help`
 /// and `--version`.
@@ -50,7 +51,7 @@ where
                 ErrorKind::DisplayHelp | ErrorKind::DisplayVersion
             ) =>
         {
-            write_output(stdout, &error.render().to_string())
+            report::write(stdout, &error.render().to_string())
         }
         Err(error) => Err(Error::Usage(error)),
         // Unreachable today: `arg_required_else_help` rejects every invocation
@@ -59,18 +60,6 @@ where
         Ok(_) => Err(Error::Usage(
             command().error(ErrorKind::MissingSubcommand, "no command was given"),
         )),
-    }
-}
-
-/// Writes requested output. A reader that stops reading early, as in
-/// `vegapunk --help | head -1`, is not an error.
-fn write_output(stdout: &mut dyn Write, text: &str) -> Result<(), Error> {
-    match stdout
-        .write_all(text.as_bytes())
-        .and_then(|()| stdout.flush())
-    {
-        Err(error) if error.kind() != io::ErrorKind::BrokenPipe => Err(Error::Output(error)),
-        _ => Ok(()),
     }
 }
 

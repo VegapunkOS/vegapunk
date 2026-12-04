@@ -251,10 +251,12 @@ Manifest:  .vegapunk/project.toml (schema 0)
 Layout:    monorepo, detected from pnpm-workspace.yaml
 
 Components:
+  .              Node.js      package.json
+                 pnpm         pnpm-workspace.yaml
   apps/web       Node.js      apps/web/package.json
                  TypeScript   apps/web/tsconfig.json
-  services/api   Rust         services/api/Cargo.toml
   infra          Terraform    infra/main.tf (+3 more)
+  services/api   Rust         services/api/Cargo.toml
 
 Detection: complete
 ```
