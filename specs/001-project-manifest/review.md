@@ -212,7 +212,7 @@ New findings, all minor, and a nit:
 
 | # | Severity | Finding | Disposition |
 |---|---|---|---|
-| 1 | Minor | Finding 5's remainder, above. | Fixed. The listing goes on after such an entry and counts every entry; the directory still fails. Counting moved into `collect`, so a test can inject errors: `det_06_an_entry_whose_type_fails_counts_wherever_it_comes`. |
+| 1 | Minor | Finding 5's remainder, above. | Fixed. The listing goes on after such an entry and counts every entry; the directory then fails, unless it passes the budget first, which ends the walk there with an entry-limit gap as for any directory. Counting moved into `collect`, so a test can inject errors: `det_06_an_entry_whose_type_fails_counts_wherever_it_comes`. |
 | 2 | Minor | Finding 7's remainder, above. | Fixed. Messages that quote a string value, as well as unknown fields, are split from both ends, so a value is cut as a whole: `prj_05_one_quoted_value_is_cut_as_a_whole`. |
 | 3 | Minor | Finding 4's remainder, above. | Fixed. The guard scans everything before `#[cfg(test)] mod tests {` and checks that this marker appears once; the reviewer's bypass, a test-only constant above production code, now fails the test. |
 | 4 | Minor | The new JSON comparison in `prj_01_project_matches_init_report` no longer checked that `project --json` changes nothing. | Fixed: snapshots before and after. |
@@ -233,3 +233,31 @@ All of `scripts/check` and `scripts/check --offline` pass locally on macOS arm64
 | AC-014 | Pass after the round-1 and round-2 fixes, which were not re-verified independently |
 | AC-015 to AC-017 | Pass; confirmed by round 1 |
 | AC-018 | Open: CI. The maintainer accepted ADR-004 on 2026-12-04. |
+
+## 9. Code review, round 3, and CI
+
+The maintainer approved a third verification round, beyond the two of plan D-12.
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-04 |
+| Reviewer | Codex CLI 0.169.1, as before |
+| Target | Commit `420c4a9`: the round-2 fixes (`9558f7b..ada636b`) and the acceptance of ADR-004 |
+
+The reviewer reran `scripts/check --offline` (199 tests) and coverage (96.47% of lines, 96.85% of regions), and repeated its round-2 probes.
+
+| Round-2 item | Round 3 |
+|---|---|
+| Process and network guard | Partly fixed: code placed after the test module escaped the scan |
+| Budget when `file_type()` fails | Fixed: the same result with the bad entry in each position |
+| 100-character cap | Fixed: exactly 100 characters, ellipsis included, for both cases |
+| Read-only check in the JSON comparison | Fixed |
+| Plan wording and mutation counts | Fixed |
+| Device and directory-sync mutants | Fixed: both caught |
+
+| # | Severity | Finding | Disposition |
+|---|---|---|---|
+| 1 | Minor | Production code after the test module of `src/files.rs` escapes the guard's scan. | Clippy's items-after-test-module lint already rejects any item there (checked: a scratch item after the module fails `cargo clippy` with `-D warnings`). The guard test now also fails if the module silences that lint or `clippy::style`; checked with the reviewer's probe plus such an allowance. Not re-verified independently. |
+| 2 | Nit | Section 8 said a type error fails the directory without saying that the budget check comes first. | Fixed in section 8. |
+
+**CI.** Run 47438795390 on commit `420c4a9` passed on `ubuntu-latest` and `macos-latest`, including the smoke step. The Linux-only tests ran for the first time and passed: `fs_02_non_utf8_names_are_shown_lossily_in_byte_order`, `ini_02_non_utf8_directory_name_needs_name`, and `ini_06_full_stdout_leaves_nothing_behind`. With that, AC-013 passes, and every acceptance criterion of spec 001 has its evidence. The fixes recorded in this section run in the CI of the commit that records them.

@@ -846,6 +846,13 @@ mod tests {
         // Everything except this test module, wherever other test-only items are.
         let marker = "#[cfg(test)]\nmod tests {";
         assert_eq!(source.matches(marker).count(), 1);
+        // Code after the test module would escape this scan. Clippy's
+        // items-after-test-module lint, an error under `-D warnings`, forbids
+        // such code, so this module must never silence that lint or its group.
+        let lint = concat!("items_after", "_test_module");
+        assert!(!source.contains(lint), "src/files.rs silences {lint}");
+        let group = concat!("clippy::", "style");
+        assert!(!source.contains(group), "src/files.rs silences {group}");
         let code = source.split(marker).next().unwrap_or(source);
         for banned in [
             "process::",
