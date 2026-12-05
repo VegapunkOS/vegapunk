@@ -177,6 +177,9 @@ pub struct Listing {
     pub discovered: Vec<(RelPath, crate::discover::Entry)>,
     /// What `.git/HEAD` held, if the walk read it (003-VCS-02).
     pub head: HeadFile,
+    /// The excluded directories the walk met and would otherwise have
+    /// entered or taken as evidence, in walk order (005-DET-01).
+    pub excluded: Vec<RelPath>,
 }
 
 /// One technology of a component, with the files that prove it.

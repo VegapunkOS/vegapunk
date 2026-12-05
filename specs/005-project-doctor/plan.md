@@ -81,7 +81,7 @@ Counts omit kinds that are zero; with none of the three, `Result: no problems`. 
 
 ### D-05 · Met exclusions
 
-In `files::walk`, a directory entry whose path is excluded is pushed to `listing.excluded` instead of being ignored. The exclusions the doctor reports as having no effect are those in the manifest and not in `listing.excluded`.
+In `files::walk`, a directory entry whose path is excluded is pushed to `listing.excluded` when `enter` would have entered it or it matches a directory marker of discovery, instead of being ignored. The exclusions the doctor reports as having no effect are those in the manifest and not in `listing.excluded`.
 
 ### D-06 · Testing
 

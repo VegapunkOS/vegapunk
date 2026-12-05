@@ -125,6 +125,21 @@ pub fn ensure_absent(root: &Path) -> Result<(), Error> {
     }
 }
 
+/// Whether anything is at `.vegapunk/project.toml.tmp`, left by an
+/// interrupted `vegapunk config` (005-CHK-02). Nothing is opened or
+/// followed, so a FIFO or a symbolic link there is only seen.
+///
+/// # Errors
+///
+/// The cause, when the path cannot be checked.
+pub fn temporary_exists(root: &Path) -> std::io::Result<bool> {
+    match fs::symlink_metadata(root.join(TEMPORARY)) {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
 /// Which directory a path names: its device and inode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Identity {
@@ -546,6 +561,15 @@ pub fn walk(root: &Path, limits: &Limits, exclude: &[String]) -> Result<Listing,
                     if directory.as_bytes() == b".git" && entry.name == b"HEAD" {
                         listing.head = read_head(&absolute(root, &path));
                     }
+                }
+                // An exclusion has an effect only where the walk would have
+                // entered the directory or taken it as evidence (005-DET-01).
+                EntryKind::Directory
+                    if enter(&path, &entry.name)
+                        || discover::marker(&directory, &entry.name, Entry::Directory)
+                            .is_some() =>
+                {
+                    listing.excluded.push(path);
                 }
                 EntryKind::Directory | EntryKind::Other => {}
             }
@@ -1013,6 +1037,70 @@ mod tests {
         let mut found = markers(listing);
         found.sort_unstable();
         found
+    }
+
+    fn met(listing: &Listing) -> Vec<String> {
+        listing.excluded.iter().map(RelPath::display).collect()
+    }
+
+    #[test]
+    fn s005_det_01_met_exclusions() {
+        let dir = tempfile::tempdir().unwrap();
+        make(
+            dir.path(),
+            &[
+                "Cargo.toml",
+                "tests/fixtures/a/package.json",
+                "node_modules/x/y",
+                ".vscode/settings.json",
+                ".github/workflows/ci.yml",
+            ],
+        );
+        let exclude = excluded(&[
+            ".github",
+            ".vscode",
+            "Cargo.toml",
+            "missing",
+            "node_modules/x",
+            "tests/fixtures",
+        ]);
+        let listing = walk(dir.path(), &LARGE, &exclude).unwrap();
+        assert_eq!(met(&listing), [".github", "tests/fixtures"]);
+        // Nothing else changes.
+        let mut plain = walk(dir.path(), &LARGE, &exclude).unwrap();
+        plain.excluded.clear();
+        let mut expected = listing.clone();
+        expected.excluded.clear();
+        assert_eq!(plain, expected);
+    }
+
+    #[test]
+    fn s005_det_01_nested_exclusion_is_never_met() {
+        let dir = tempfile::tempdir().unwrap();
+        make(dir.path(), &["a/b/package.json"]);
+        let listing = walk(dir.path(), &LARGE, &excluded(&["a", "a/b"])).unwrap();
+        assert_eq!(met(&listing), ["a"]);
+    }
+
+    #[test]
+    fn chk_02_temporary_exists() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(!temporary_exists(dir.path()).unwrap());
+        fs::create_dir(dir.path().join(".vegapunk")).unwrap();
+        assert!(!temporary_exists(dir.path()).unwrap());
+        let temporary = dir.path().join(TEMPORARY);
+        fs::write(&temporary, "").unwrap();
+        assert!(temporary_exists(dir.path()).unwrap());
+        fs::remove_file(&temporary).unwrap();
+        fs::create_dir(&temporary).unwrap();
+        assert!(temporary_exists(dir.path()).unwrap());
+        fs::remove_dir(&temporary).unwrap();
+        std::os::unix::fs::symlink("nowhere", &temporary).unwrap();
+        assert!(temporary_exists(dir.path()).unwrap());
+        fs::remove_file(&temporary).unwrap();
+        mkfifo(&temporary);
+        let root = dir.path().to_path_buf();
+        assert!(within_five_seconds(move || temporary_exists(&root).unwrap()));
     }
 
     #[test]

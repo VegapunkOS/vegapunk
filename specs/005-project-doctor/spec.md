@@ -46,7 +46,7 @@ Tell a person or an agent, in one command, whether Vegapunk's view of a project 
 |---|---|
 | Check | One judgment with a stable identifier, a title, a status, a message, and advice. |
 | Status | `ok`; `warning`, something to look at that does not stop Vegapunk from working; `problem`, something that does; or `unknown`, when the check cannot be judged, because the manifest is not valid or detection is incomplete. |
-| Effective exclusion | An excluded directory that the walk met as a directory, so that excluding it changed what detection saw. |
+| Effective exclusion | An excluded directory that the walk met and would otherwise have entered or taken as evidence, so that excluding it changed what detection saw (005-DET-01). |
 
 Terms defined in Specs 001 to 004 keep their meaning.
 
@@ -84,7 +84,7 @@ Test names follow Spec 001's rule. Where an earlier spec uses the same prefix (D
 
 | ID | Requirement |
 |---|---|
-| 005-DET-01 | The walk records each excluded directory it meets as a directory entry, so that an exclusion is effective exactly when the walk met it. Nothing else about the walk changes. |
+| 005-DET-01 | The walk records each excluded directory it meets as a directory entry where, without the exclusion, it would have entered the directory or taken it as evidence of a finding; an exclusion is effective exactly when it was recorded. A skipped name, such as `node_modules`, or a hidden directory that is not listed, such as `.vscode`, is met but would not have been entered, so excluding it has no effect, as 002-DET-02 says. Nothing else about the walk changes. |
 
 ### 5.5 Documentation
 
