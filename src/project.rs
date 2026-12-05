@@ -849,7 +849,7 @@ mod tests {
         assert!(matches!(result, Ok(Outcome::Problems)), "{result:?}");
         assert!(
             check_line(&text, "Manifest ").contains(
-                "problem   Manifest             no Vegapunk project here: .vegapunk/project.toml \
+                "problem   Manifest               no Vegapunk project here: .vegapunk/project.toml \
                  was not found"
             ),
             "{text}"
@@ -863,7 +863,7 @@ mod tests {
         let (result, text) = doctor_text(dir.path());
         assert!(matches!(result, Ok(Outcome::Problems)));
         assert!(
-            text.contains("problem   Manifest             invalid manifest"),
+            text.contains("problem   Manifest               invalid manifest"),
             "{text}"
         );
         assert!(text.contains("Fix it by hand"), "{text}");
@@ -890,7 +890,7 @@ mod tests {
         );
         assert!(
             check_line(&text, "Temporary file").contains(
-                "unknown   Temporary file       could not check .vegapunk/project.toml.tmp: \
+                "unknown   Temporary file         could not check .vegapunk/project.toml.tmp: \
                  .vegapunk is not a directory"
             ),
             "{text}"

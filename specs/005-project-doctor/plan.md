@@ -74,7 +74,7 @@ Evidence in messages is shortened to three paths and `(+N more)`; `Check::eviden
 
 ### D-04 · Reports
 
-Text, with the status column 10 characters wide and the title column 21:
+Text, with the status column 10 characters wide and the title column as wide as the longest title and three spaces (23 for the twelve checks):
 
 ```
 Project:   acme

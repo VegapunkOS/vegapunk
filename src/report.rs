@@ -657,10 +657,17 @@ pub fn doctor_text(name: Option<&str>, checks: &[Check]) -> String {
         "Project:   {}\n\nChecks:\n",
         name.map_or_else(|| "no valid manifest".to_owned(), escape)
     );
-    let indent = " ".repeat(2 + STATUS_WIDTH + LABEL_WIDTH);
+    // The longest title and three spaces, so that every message lines up.
+    let title_width = checks
+        .iter()
+        .map(|check| check.title.chars().count())
+        .max()
+        .unwrap_or(0)
+        + 3;
+    let indent = " ".repeat(2 + STATUS_WIDTH + title_width);
     for check in checks {
         text.push_str(&format!(
-            "  {:<STATUS_WIDTH$}{:<LABEL_WIDTH$}{}\n",
+            "  {:<STATUS_WIDTH$}{:<title_width$}{}\n",
             check.status.as_str(),
             check.title,
             escape(&check.message)
