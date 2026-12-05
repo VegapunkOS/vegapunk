@@ -110,7 +110,7 @@ Repository:
 
 JSON: `JsonRepository` with the six arrays in order, between `components` and `detection`. A finding is `{ "name", "evidence" }`, plus `head` for version control: `{ "state", "branch" }` for Git, with `state` one of `branch`, `detached`, `unknown`, and `file`, and `null` for the others. Field order is key order.
 
-`text::escape` also escapes U+061C, U+200E, U+200F, U+202A to U+202E, and U+2066 to U+2069 as `\u{…}`, like control characters. It is the one escaping function for text output, so every report and diagnostic gains this (003-REP-03).
+`text::escape` also escapes U+061C, U+200E, U+200F, U+202A to U+202E, and U+2066 to U+2069 as `\u{…}`, like control characters. It is the one escaping function for text output, so every report and diagnostic gains this (003-REP-03). The JSON report writes the same characters as `\uXXXX` escapes after serialization: they can only appear inside strings, so a parser reads the same values.
 
 ### D-07 · Documentation and its test
 

@@ -125,16 +125,16 @@ pub const LISTED_HIDDEN: [&str; 7];
 
 ### Task 5 · RD-005 · `init` and `project`
 
-- **Status:** Not started
+- **Status:** Done, with three deviations. (1) The black-box tests live in a new `tests/discovery.rs`, listed in `AGENTS.md`, instead of the 2,000-line `tests/project.rs`. (2) They passed on their first run, because RD-004 had already wired the findings into `init` and `project`: they are acceptance tests written after the code, and mutation testing in RD-007 checks that they bite. (3) Writing AC-012's test showed that the JSON report held U+202E raw, which the criterion forbids: `report::escape_bidirectional` now writes bidirectional characters as `\uXXXX` escapes (`rep_03_json_escapes_bidirectional_characters`, red first), and 003-REP-03 and plan D-06 say so. AC-012's name that is not valid UTF-8 runs on Linux only, because APFS refuses such names, as in Spec 001. AC-008's paired fixtures at the walk's budget are the unit test `dis_05_hidden_budget_is_separate`, with a small budget; the black-box test covers the hidden limit. AC-009 is the property test extended in RD-003.
 - **Depends on:** RD-003, RD-004
 - **Size:** M
 - **Covers:** 003-DIS-01, 003-DIS-02, and AC-001 to AC-013 end to end
-- **Deliverables:** `src/project.rs`, `tests/project.rs`.
+- **Deliverables:** `src/project.rs` (done in RD-004), `tests/discovery.rs`.
 
-- [ ] **Step 1: Write the failing black-box tests,** one or more per criterion: `dis_01_full_repository` (AC-001, `init` and `project`, text and JSON); `vcs_02_head_cases` (AC-002); `dis_03_wrong_places_and_types` (AC-003); `dis_03_links_are_not_followed` (AC-004); `dis_05_hidden_directories_stay_unwalked` (AC-005); `dis_05_exclusions` (AC-006); `s003_det_01_discovery_gap` (AC-007); `dis_05_budget` (AC-008); `rep_01_nothing_found` (AC-010); `rep_01_shortening_and_documents` (AC-011); `rep_03_hostile_names` (AC-012); `dis_02_nothing_runs` (AC-013). Update every existing test that compares a whole text report.
-- [ ] **Step 2: Run** `cargo test --locked --test project`: failures.
-- [ ] **Step 3: Implement:** compute the findings once per command and pass them to the report.
-- [ ] **Step 4: Run** the tests and `scripts/check`. **Commit:** `Report the repository in init and project`.
+- [x] **Step 1: Write the failing black-box tests,** one or more per criterion: `dis_01_full_repository` (AC-001, `init` and `project`, text and JSON); `vcs_02_head_cases` (AC-002); `dis_03_wrong_places_and_types` (AC-003); `dis_03_links_are_not_followed` (AC-004); `dis_05_hidden_directories_stay_unwalked` (AC-005); `dis_05_exclusions` (AC-006); `s003_det_01_discovery_gap` (AC-007); `dis_05_budget` (AC-008); `rep_01_nothing_found` (AC-010); `rep_01_shortening_and_documents` (AC-011); `rep_03_hostile_names` (AC-012); `dis_02_nothing_runs` (AC-013). Update every existing test that compares a whole text report.
+- [x] **Step 2: Run** `cargo test --locked --test project`: failures.
+- [x] **Step 3: Implement:** compute the findings once per command and pass them to the report.
+- [x] **Step 4: Run** the tests and `scripts/check`. **Commit:** `Report the repository in init and project`.
 
 **Done when:** the tests pass, and the README transcript test is regenerated in RD-006.
 

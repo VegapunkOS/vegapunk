@@ -373,7 +373,25 @@ pub fn json(report: &Report<'_>) -> String {
     };
     // Serializing these types cannot fail: every key is a string and every
     // value a string, number, boolean, or null.
-    serde_json::to_string_pretty(&document).map_or_else(|_| String::new(), |json| json + "\n")
+    serde_json::to_string_pretty(&document)
+        .map_or_else(|_| String::new(), |json| escape_bidirectional(&json) + "\n")
+}
+
+/// Writes every bidirectional formatting character as a JSON `\uXXXX`
+/// escape, so that the raw report cannot reorder what a terminal shows
+/// (003-REP-03). The value a parser reads is the same: such a character can
+/// only appear inside a string, and every one of them is in the Basic
+/// Multilingual Plane. `serde_json` already escapes control characters.
+fn escape_bidirectional(json: &str) -> String {
+    let mut escaped = String::with_capacity(json.len());
+    for character in json.chars() {
+        if crate::text::needs_escape(character) && !character.is_control() {
+            escaped.push_str(&format!("\\u{:04x}", u32::from(character)));
+        } else {
+            escaped.push(character);
+        }
+    }
+    escaped
 }
 
 // The JSON report's shape. Field order is key order (001-PRJ-03).
@@ -760,6 +778,34 @@ mod tests {
             !shown.contains('\u{202e}') && !shown.contains('\t'),
             "{shown:?}"
         );
+    }
+
+    #[test]
+    fn rep_03_json_escapes_bidirectional_characters() {
+        let detection = detect(&[]);
+        let findings = [finding(
+            Category::Ci,
+            "GitHub Actions",
+            &[".github/workflows/a\u{202e}b.yml"],
+        )];
+        let shown = json(&Report {
+            findings: &findings,
+            ..report("acme\u{2066}", None, &detection)
+        });
+        assert!(
+            !shown.contains('\u{202e}') && !shown.contains('\u{2066}'),
+            "{shown}"
+        );
+        assert!(
+            shown.contains("a\\u202eb.yml") && shown.contains("acme\\u2066"),
+            "{shown}"
+        );
+        let value: serde_json::Value = serde_json::from_str(&shown).unwrap();
+        assert_eq!(
+            at(&value, "/repository/ci/0/evidence/0"),
+            ".github/workflows/a\u{202e}b.yml"
+        );
+        assert_eq!(at(&value, "/project/name"), "acme\u{2066}");
     }
 
     #[test]

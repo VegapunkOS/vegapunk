@@ -28,6 +28,7 @@ Instructions for coding agents working on Vegapunk. This file is an entry point.
 | `clippy.toml`, `deny.toml` | Lint configuration, forbidden types, and dependency policy |
 | `tests/cli.rs` | Black-box tests of the binary's arguments and output |
 | `tests/project.rs` | Black-box tests of `init`, `project`, and `config` in temporary directories |
+| `tests/discovery.rs` | Black-box tests of repository discovery in temporary directories |
 | `tests/docs.rs` | Checks that the documents match the code and the binary they describe |
 | `tests/supply_chain.rs` | Dependency checks that `cargo-deny` does not make |
 | `specs/NNN-slug/` | One increment: `spec.md` (what), `plan.md` (how), `tasks.md`, `review.md` |
