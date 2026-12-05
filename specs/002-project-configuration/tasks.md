@@ -50,7 +50,7 @@ PC-001 and PC-002 can run in parallel.
 
 ### Task 1 · PC-001 · Manifest: excluded directories and changes
 
-- **Status:** Not started
+- **Status:** Done. `text::quoted` moved here from PC-003, because `Change::done` needs it. `prj_05_one_quoted_value_is_cut_as_a_whole` uses `exclude = "…"` again to reach serde's string message, and fails when that message is not cut as a whole (checked by disabling `quoted_value`).
 - **Depends on:** nothing
 - **Size:** M
 - **Covers:** 002-CFG-01 to 002-CFG-04; the logic of 002-CMD-03 and 002-CMD-04 (D-01, D-02)
@@ -72,10 +72,10 @@ pub fn is_canonical(bytes: &[u8], manifest: &Manifest) -> bool;
 
 `PathProblem::describe`: `it is empty`, `it is longer than 255 characters`, `it contains a control character`, `it starts with /`, `it ends with /`, `it has an empty component`, `it has a . or .. component`.
 
-- [ ] **Step 1: Write the failing tests:** `cfg_02_path_rules` (each problem, in the order of D-01; 255 characters accepted, 256 refused; `a/b`, `-x`, `.github`, `é/ü` accepted); `cfg_01_detection_must_be_a_table` (`detection = [["x"]]`, `detection = "x"`: `` `detection` must be a table `` with the position; an inline table accepted); `cfg_01_exclude_must_be_an_array_of_strings`; `cfg_01_unknown_key_in_detection`; `cfg_02_invalid_path_has_its_position`; `cfg_02_duplicate_is_reported_at_its_second_occurrence`; `cfg_03_renders_sorted_paths_after_project` (exact bytes); `cfg_03_no_detection_table_when_nothing_is_excluded`; `cfg_03_special_characters_round_trip`; `cfg_04_size_boundary` (paths sized so that the render is 65,536 bytes, then 65,537; `parse` reads the first back); `cmd_03_apply_in_effect` and `cmd_03_apply_changes` (each change, each no-op); `cmd_04_by_hand_names_tables_and_keys` (the four texts of D-02); `cmd_07_done_and_in_effect_texts` (the lines of D-07); `cmd_04_canonical_check` (render is canonical; a comment, a missing final newline, or an inline table is not). Properties: `cfg_03_valid_paths_round_trip`; `cfg_03_changes_commute_to_the_same_bytes` (any sequence of changes and its reverse ends at the starting bytes).
-- [ ] **Step 2: Run** `cargo test --locked --lib manifest`: compile failure, then each test fails.
-- [ ] **Step 3: Implement** D-01 and D-02. The existing Spec 001 tests keep passing with `exclude: Vec::new()`.
-- [ ] **Step 4: Run** the tests, then `scripts/check`. **Commit:** `Add excluded directories and changes to the manifest model`.
+- [x] **Step 1: Write the failing tests:** `cfg_02_path_rules` (each problem, in the order of D-01; 255 characters accepted, 256 refused; `a/b`, `-x`, `.github`, `é/ü` accepted); `cfg_01_detection_must_be_a_table` (`detection = [["x"]]`, `detection = "x"`: `` `detection` must be a table `` with the position; an inline table accepted); `cfg_01_exclude_must_be_an_array_of_strings`; `cfg_01_unknown_key_in_detection`; `cfg_02_invalid_path_has_its_position`; `cfg_02_duplicate_is_reported_at_its_second_occurrence`; `cfg_03_renders_sorted_paths_after_project` (exact bytes); `cfg_03_no_detection_table_when_nothing_is_excluded`; `cfg_03_special_characters_round_trip`; `cfg_04_size_boundary` (paths sized so that the render is 65,536 bytes, then 65,537; `parse` reads the first back); `cmd_03_apply_in_effect` and `cmd_03_apply_changes` (each change, each no-op); `cmd_04_by_hand_names_tables_and_keys` (the four texts of D-02); `cmd_07_done_and_in_effect_texts` (the lines of D-07); `cmd_04_canonical_check` (render is canonical; a comment, a missing final newline, or an inline table is not). Properties: `cfg_03_valid_paths_round_trip`; `cfg_03_changes_commute_to_the_same_bytes` (any sequence of changes and its reverse ends at the starting bytes).
+- [x] **Step 2: Run** `cargo test --locked --lib manifest`: compile failure, then each test fails.
+- [x] **Step 3: Implement** D-01 and D-02. The existing Spec 001 tests keep passing with `exclude: Vec::new()`.
+- [x] **Step 4: Run** the tests, then `scripts/check`. **Commit:** `Add excluded directories and changes to the manifest model`.
 
 **Done when:** the tests pass, Spec 001's manifests still parse to the same decisions, and `scripts/check` passes.
 

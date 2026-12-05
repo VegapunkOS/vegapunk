@@ -413,6 +413,7 @@ fn rendered(name: &str, layout: Option<vegapunk::manifest::Layout>) -> String {
     vegapunk::manifest::render(&vegapunk::manifest::Manifest {
         name: name.to_owned(),
         layout,
+        exclude: Vec::new(),
     })
 }
 

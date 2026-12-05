@@ -48,6 +48,7 @@ pub fn init(root: &Path, options: &InitOptions, stdout: &mut dyn Write) -> Resul
     let contents = manifest::render(&Manifest {
         name: name.clone(),
         layout: options.layout,
+        exclude: Vec::new(),
     });
     let report = Report {
         name: &name,
@@ -222,6 +223,7 @@ mod tests {
             manifest::render(&manifest::Manifest {
                 name: "acme".to_owned(),
                 layout: None,
+                exclude: Vec::new(),
             })
         );
     }
