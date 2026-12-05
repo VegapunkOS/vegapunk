@@ -9,7 +9,7 @@ use crate::detect::{Component, Detected, Detection, GapKind, Reason, RelPath, is
 use crate::error::Error;
 use crate::files::LIMITS;
 use crate::manifest::{Layout, PATH, SCHEMA};
-use crate::text::escape;
+use crate::text::{escape, quoted};
 
 /// The version of the JSON report (001-PRJ-03, ADR-004).
 const JSON_VERSION: u32 = 0;
@@ -71,6 +71,8 @@ pub struct Report<'a> {
     pub layout: LayoutView,
     /// What detection found.
     pub detection: &'a Detection,
+    /// The excluded directories, sorted (002-PRJ-01).
+    pub exclude: &'a [String],
 }
 
 /// The text report (001-PRJ-02).
@@ -97,10 +99,18 @@ pub fn text(report: &Report<'_>) -> String {
             text.push_str("undecided: no projects found yet, nothing to decide\n");
         }
         LayoutView::Ambiguous(reason) => text.push_str(&format!(
-            "undecided: {}\n           To decide, add layout = \"single\" or \
-             layout = \"monorepo\" to the [project] table of {PATH}\n",
+            "undecided: {}\n\
+             \x20          To decide, run one of:\n\
+             \x20            vegapunk config set layout monorepo\n\
+             \x20            vegapunk config set layout single\n\
+             \x20          Or exclude directories that are not part of the project:\n\
+             \x20            vegapunk config add exclude <directory>\n",
             explain(*reason)
         )),
+    }
+    if !report.exclude.is_empty() {
+        let paths: Vec<String> = report.exclude.iter().map(|path| quoted(path)).collect();
+        text.push_str(&format!("Excluded:  {}\n", paths.join(", ")));
     }
     if report.detection.components.is_empty() {
         text.push_str("\nComponents: none detected\n");
@@ -265,6 +275,7 @@ pub fn json(report: &Report<'_>) -> String {
             })
             .collect(),
         detection: JsonDetection {
+            excluded: report.exclude,
             complete: report.detection.complete(),
             gaps: report
                 .detection
@@ -290,7 +301,7 @@ struct JsonReport<'a> {
     project: JsonProject<'a>,
     layout: JsonLayout,
     components: Vec<JsonComponent>,
-    detection: JsonDetection,
+    detection: JsonDetection<'a>,
 }
 
 #[derive(Serialize)]
@@ -321,7 +332,8 @@ struct JsonTechnology {
 }
 
 #[derive(Serialize)]
-struct JsonDetection {
+struct JsonDetection<'a> {
+    excluded: &'a [String],
     complete: bool,
     gaps: Vec<JsonGap>,
 }
@@ -413,6 +425,7 @@ mod tests {
             name,
             layout: layout_view(decision, detection),
             detection,
+            exclude: &[],
         }
     }
 
@@ -474,14 +487,121 @@ mod tests {
         let detection = detect(&["pyproject.toml", "frontend/package.json"]);
         let text = text(&report("a", None, &detection));
         assert!(
-            text.contains(
+            text.contains(&format!(
                 "\nLayout:    undecided: projects were found in more than one directory, \
-                 and no workspace file declares them\n\
-                 \x20          To decide, add layout = \"single\" or layout = \"monorepo\" \
-                 to the [project] table of .vegapunk/project.toml\n"
-            ),
+                 and no workspace file declares them\n{ADVICE}"
+            )),
             "{text}"
         );
+    }
+
+    /// The advice under an undecided layout (002-PRJ-02).
+    const ADVICE: &str = "\x20          To decide, run one of:\n\
+                          \x20            vegapunk config set layout monorepo\n\
+                          \x20            vegapunk config set layout single\n\
+                          \x20          Or exclude directories that are not part of the project:\n\
+                          \x20            vegapunk config add exclude <directory>\n";
+
+    fn owned(paths: &[&str]) -> Vec<String> {
+        paths.iter().map(|path| (*path).to_owned()).collect()
+    }
+
+    #[test]
+    fn s002_prj_01_excluded_line() {
+        let detection = detect(&["Cargo.toml"]);
+        let exclude = owned(&["a", "tests/fixtures"]);
+        let shown = text(&Report {
+            exclude: &exclude,
+            ..report("a", None, &detection)
+        });
+        assert!(
+            shown.contains(
+                "\nLayout:    single, detected from Cargo.toml\n\
+                 Excluded:  \"a\", \"tests/fixtures\"\n\
+                 \n\
+                 Components:\n"
+            ),
+            "{shown}"
+        );
+        assert!(!text(&report("a", None, &detection)).contains("Excluded"));
+    }
+
+    #[test]
+    fn s002_prj_01_excluded_line_follows_the_advice() {
+        let detection = detect(&["pyproject.toml", "frontend/package.json"]);
+        let exclude = owned(&["docs"]);
+        let shown = text(&Report {
+            exclude: &exclude,
+            ..report("a", None, &detection)
+        });
+        assert!(
+            shown.contains(&format!("{ADVICE}Excluded:  \"docs\"\n\nComponents:\n")),
+            "{shown}"
+        );
+    }
+
+    #[test]
+    fn s002_prj_01_paths_are_quoted_and_escaped() {
+        let detection = detect(&[]);
+        let exclude = owned(&["a, b", "c\"d\\e"]);
+        let shown = text(&Report {
+            exclude: &exclude,
+            ..report("a", None, &detection)
+        });
+        assert!(
+            shown.contains("\nExcluded:  \"a, b\", \"c\\\"d\\\\e\"\n"),
+            "{shown}"
+        );
+    }
+
+    #[test]
+    fn s002_prj_01_json_excluded_before_complete() {
+        let detection = detect(&["Cargo.toml"]);
+        let exclude = owned(&["a", "b"]);
+        let shown = json(&Report {
+            exclude: &exclude,
+            ..report("a", None, &detection)
+        });
+        assert!(
+            shown.contains(
+                "\n  \"detection\": {\n    \"excluded\": [\n      \"a\",\n      \"b\"\n    ],\n    \
+                 \"complete\": true,\n"
+            ),
+            "{shown}"
+        );
+        let empty = json(&report("a", None, &detection));
+        assert!(
+            empty
+                .contains("\n  \"detection\": {\n    \"excluded\": [],\n    \"complete\": true,\n"),
+            "{empty}"
+        );
+    }
+
+    #[test]
+    fn s002_prj_02_undecided_advice_names_config() {
+        let mut incomplete = Listing {
+            markers: vec![path("Cargo.toml")],
+            ..Listing::default()
+        };
+        incomplete.gaps.push(Gap {
+            kind: GapKind::Unreadable,
+            path: path("secret"),
+        });
+        for detection in [
+            detect(&["pyproject.toml", "frontend/package.json"]),
+            detect(&["pnpm-workspace.yaml", "package.json"]),
+            analyze(&incomplete),
+        ] {
+            assert!(matches!(detection.layout, Detected::Ambiguous(_)));
+            let shown = text(&report("a", None, &detection));
+            let after = shown
+                .split_once("\nLayout:    undecided: ")
+                .and_then(|(_, rest)| rest.split_once('\n'))
+                .map(|(_, rest)| rest)
+                .unwrap_or_default();
+            assert!(after.starts_with(ADVICE), "{shown}");
+            assert!(!shown.contains("[project] table"), "{shown}");
+        }
     }
 
     #[test]
@@ -602,6 +722,7 @@ mod tests {
             "\"undecided\"",
             "\"components\"",
             "\"detection\"",
+            "\"excluded\"",
             "\"complete\"",
             "\"gaps\"",
         ];

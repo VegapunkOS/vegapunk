@@ -54,6 +54,7 @@ pub fn init(root: &Path, options: &InitOptions, stdout: &mut dyn Write) -> Resul
         name: &name,
         layout: report::layout_view(options.layout, &detection),
         detection: &detection,
+        exclude: &[],
     };
     let output = if options.json {
         report::json(&report)
@@ -108,11 +109,12 @@ fn project_name(root: &Path, given: Option<&OsString>) -> Result<String, Error> 
 pub fn show(root: &Path, json: bool, stdout: &mut dyn Write) -> Result<(), Error> {
     let bytes = files::read_manifest(root)?;
     let manifest = manifest::parse(&bytes).map_err(Error::InvalidManifest)?;
-    let detection = detect::analyze(&files::walk(root, &files::LIMITS, &[])?);
+    let detection = detect::analyze(&files::walk(root, &files::LIMITS, &manifest.exclude)?);
     let report = Report {
         name: &manifest.name,
         layout: report::layout_view(manifest.layout, &detection),
         detection: &detection,
+        exclude: &manifest.exclude,
     };
     let output = if json {
         report::json(&report)

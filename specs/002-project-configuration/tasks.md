@@ -98,15 +98,15 @@ pub fn is_canonical(bytes: &[u8], manifest: &Manifest) -> bool;
 
 ### Task 3 · PC-003 · Reports
 
-- **Status:** Not started
+- **Status:** Done. `text::quoted` came with PC-001. `vegapunk project` now passes the manifest's excluded directories to the walk, which the black-box tests of PC-006 exercise.
 - **Depends on:** PC-001
 - **Size:** S
 - **Covers:** 002-PRJ-01, 002-PRJ-02 (D-08)
 - **Deliverables:** `src/report.rs`, `src/text.rs` (`pub fn quoted(text: &str) -> String`).
 
-- [ ] **Step 1: Write the failing tests:** `s002_prj_01_excluded_line` (absent when empty; `Excluded:  "a", "tests/fixtures"` after the layout lines); `s002_prj_01_paths_are_quoted_and_escaped` (`a, b` stays one path; `"` and `\` escaped); `s002_prj_01_json_excluded_before_complete` (raw text order; `[]` when empty); `s002_prj_02_undecided_advice_names_config` (the five lines of D-08, for each ambiguous reason).
-- [ ] **Step 2: Run** the tests: failures. **Step 3: Implement.** `Report` gains `exclude: &[String]`.
-- [ ] **Step 4: Run** the tests and `scripts/check`. **Commit:** `Show excluded directories and the config advice in reports`.
+- [x] **Step 1: Write the failing tests:** `s002_prj_01_excluded_line` (absent when empty; `Excluded:  "a", "tests/fixtures"` after the layout lines); `s002_prj_01_paths_are_quoted_and_escaped` (`a, b` stays one path; `"` and `\` escaped); `s002_prj_01_json_excluded_before_complete` (raw text order; `[]` when empty); `s002_prj_02_undecided_advice_names_config` (the five lines of D-08, for each ambiguous reason).
+- [x] **Step 2: Run** the tests: failures. **Step 3: Implement.** `Report` gains `exclude: &[String]`.
+- [x] **Step 4: Run** the tests and `scripts/check`. **Commit:** `Show excluded directories and the config advice in reports`.
 
 **Done when:** the tests pass and Spec 001's report tests pass with the new advice.
 
