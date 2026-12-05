@@ -39,6 +39,7 @@ Options:
       --name <NAME>      The project name [default: the directory's name]
       --layout <LAYOUT>  Record the layout instead of detecting it [possible values: single, monorepo]
       --exclude <PATH>   Do not detect inside this directory (repeatable)
+      --interactive      Ask what detection cannot settle; read the answers from standard input
       --json             Print the report as one JSON object
   -h, --help             Print help
 ```

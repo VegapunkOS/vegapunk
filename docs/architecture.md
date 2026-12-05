@@ -19,6 +19,7 @@ The modules follow a logical ports-and-adapters split inside one package (R10): 
 ```
  process arguments ──► src/main.rs ──► cli::run ──► project::{init, show, config}
  current directory     (boundary)        │              │
+ standard input                          │              ├─► interview (questions ──► standard error)
                                          │              ├─► files     (filesystem: walk, read, create)
                                          │              ├─► manifest  (domain: parse, validate, render)
                                          │              ├─► detect    (domain: markers, layout rule)
@@ -30,7 +31,7 @@ The modules follow a logical ports-and-adapters split inside one package (R10): 
 
 | File | Layer | Responsibility |
 |---|---|---|
-| `src/main.rs` | Boundary | Passes the arguments, the current directory, standard output, and standard error to `cli::run`, and converts the returned `Status` into an exit code. Contains no logic. |
+| `src/main.rs` | Boundary | Passes the arguments, the current directory, standard input, standard output, and standard error to `cli::run`, and converts the returned `Status` into an exit code. Contains no logic. |
 | `src/cli.rs` | Interface | The command-line definition (clap), dispatch, and escaping of arguments in diagnostics. Writes to the writers it receives, so tests can run it in memory. |
 | `src/project.rs` | Application | `init`, `show`, and `config`: coordinate the manifest, detection, the report, and the filesystem. |
 | `src/manifest.rs` | Domain | The manifest: parsing, validation, rendering, and the changes `config` makes. No I/O. |

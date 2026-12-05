@@ -10,6 +10,7 @@ use crate::detect::{self, Detected};
 use crate::discover;
 use crate::error::Error;
 use crate::files;
+use crate::interview::{self, Interview, Topic};
 use crate::manifest::{self, Change, Layout, Manifest, NameProblem};
 use crate::report::{self, Report};
 use crate::text::escape;
@@ -25,6 +26,8 @@ pub struct InitOptions {
     pub exclude: Vec<OsString>,
     /// `--json`.
     pub json: bool,
+    /// `--interactive` (004-INT-01).
+    pub interactive: bool,
 }
 
 /// `vegapunk init`: creates `.vegapunk/project.toml` and prints the report
@@ -83,6 +86,139 @@ pub fn init(root: &Path, options: &InitOptions, stdout: &mut dyn Write) -> Resul
             },
         }),
     }
+}
+
+/// `vegapunk init --interactive` (004-INT-01 to 004-INT-07, ADR-007): makes
+/// the checks of `init`, asks only what the options and detection leave
+/// open, then runs as the equivalent command.
+///
+/// # Errors
+///
+/// Those of `init`'s checks, before any question; those of the interview;
+/// then those of the equivalent command.
+pub fn init_interactive(
+    root: &Path,
+    options: &InitOptions,
+    stdout: &mut dyn Write,
+    questions: &mut Interview,
+) -> Result<(), Error> {
+    // The checks of `init`, in its order, before any question (004-INT-02).
+    let given = options
+        .name
+        .as_ref()
+        .map(|name| project_name(root, Some(name)))
+        .transpose()?;
+    let mut exclude = exclude_paths(&options.exclude)?;
+    let default = project_name(root, None).ok();
+    within_limit(manifest::render(&Manifest {
+        name: given
+            .clone()
+            .or_else(|| default.clone())
+            .unwrap_or_else(|| "x".to_owned()),
+        layout: options.layout,
+        exclude: exclude.clone(),
+    }))?;
+    files::ensure_absent(root)?;
+    let mut detection = detect::analyze(&files::walk(root, &files::LIMITS, &exclude)?);
+
+    // The name (004-INT-03).
+    let name = match given {
+        Some(name) => name,
+        None => {
+            let prompt = default.as_deref().map_or_else(
+                || "Project name: ".to_owned(),
+                |default| format!("Project name [{}]: ", escape(default)),
+            );
+            questions.ask(Topic::Name, &prompt, |answer| {
+                interview::name(answer, default.as_deref())
+            })?
+        }
+    };
+
+    // The excluded directories (004-INT-04).
+    let undecided = |detection: &detect::Detection| {
+        options.layout.is_none() && matches!(detection.layout, Detected::Ambiguous(_))
+    };
+    let mut explained = false;
+    let candidates: Vec<String> = detect::excludable(&detection.components)
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    if undecided(&detection) && !candidates.is_empty() {
+        let suggested = detect::suggested(&detection.components);
+        let mut text = report::explanation(&detection, true);
+        text.push_str(
+            "Which of these directories are not part of the project, such as examples or test \
+             fixtures?\n",
+        );
+        if !suggested.is_empty() {
+            let numbers: Vec<String> = candidates
+                .iter()
+                .enumerate()
+                .filter(|(_, path)| suggested.contains(&path.as_str()))
+                .map(|(index, _)| (index + 1).to_string())
+                .collect();
+            text.push_str(&format!(
+                "Suggested by their names: {}\n",
+                numbers.join(" ")
+            ));
+        }
+        questions.show(&text)?;
+        let chosen = questions.ask(
+            Topic::Exclusions,
+            "Numbers separated by spaces, or nothing for none: ",
+            |answer| interview::numbers(answer, candidates.len()),
+        )?;
+        explained = chosen.is_empty();
+        if !explained {
+            exclude.extend(
+                chosen
+                    .iter()
+                    .filter_map(|number| number.checked_sub(1))
+                    .filter_map(|index| candidates.get(index).cloned()),
+            );
+            exclude.sort_unstable();
+            exclude.dedup();
+            detection = detect::analyze(&files::walk(root, &files::LIMITS, &exclude)?);
+        }
+    }
+
+    // The layout (004-INT-05).
+    let mut layout = options.layout;
+    if undecided(&detection) {
+        if !explained {
+            questions.show(&report::explanation(&detection, false))?;
+        }
+        questions.show(
+            "Is this one project or a monorepo?\n\
+             \x20 1  single     one project\n\
+             \x20 2  monorepo   several projects in one repository\n",
+        )?;
+        layout = Some(questions.ask(
+            Topic::Layout,
+            "Answer with a number or a name: ",
+            interview::layout,
+        )?);
+    }
+
+    // The equivalent command (004-INT-07).
+    if questions.asked() {
+        questions.show(&format!(
+            "Same as: {}\n",
+            report::equivalent(layout, &name, &exclude, options.json)
+        ))?;
+    }
+    init(
+        root,
+        &InitOptions {
+            name: Some(name.into()),
+            layout,
+            exclude: exclude.into_iter().map(Into::into).collect(),
+            json: options.json,
+            interactive: false,
+        },
+        stdout,
+    )
 }
 
 /// Every `--exclude`, checked in the order given, then sorted and each kept
@@ -229,6 +365,7 @@ mod tests {
     use std::io;
 
     use super::*;
+    use crate::interview::Interview;
     use crate::manifest::Layout;
 
     /// Accepts `remaining` bytes, then fails every write.
@@ -387,6 +524,144 @@ mod tests {
                 exclude: Vec::new(),
             })
         );
+    }
+
+    /// Answers that record whether they were read.
+    struct Answers<'a> {
+        bytes: &'a [u8],
+        read: bool,
+    }
+
+    impl io::Read for Answers<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            self.read = true;
+            self.bytes.read(buf)
+        }
+    }
+
+    /// Runs `init --interactive` with `input`; returns the result, what the
+    /// interview showed, and whether any answer was read.
+    fn interactive(
+        root: &Path,
+        options: &InitOptions,
+        input: &[u8],
+    ) -> (Result<(), Error>, String, bool) {
+        let mut answers = Answers {
+            bytes: input,
+            read: false,
+        };
+        let mut shown = Vec::new();
+        let result = {
+            let mut reader = io::BufReader::new(&mut answers);
+            let mut questions = Interview::new(&mut reader, &mut shown);
+            init_interactive(root, options, &mut Vec::new(), &mut questions)
+        };
+        (result, String::from_utf8(shown).unwrap(), answers.read)
+    }
+
+    fn undecided_tree(root: &Path) {
+        fs::create_dir(root.join("a")).unwrap();
+        fs::write(root.join("pyproject.toml"), "").unwrap();
+        fs::write(root.join("a/package.json"), "{}").unwrap();
+    }
+
+    /// Whether an error is the expected one.
+    type Expected = fn(&Error) -> bool;
+
+    #[test]
+    fn int_02_checks_come_before_questions() {
+        let dir = tempfile::tempdir().unwrap();
+        undecided_tree(dir.path());
+        let answers = b"acme\n1\nsingle\n";
+        let options = |name: Option<&str>, exclude: Vec<String>| InitOptions {
+            name: name.map(Into::into),
+            exclude: exclude.into_iter().map(Into::into).collect(),
+            interactive: true,
+            ..InitOptions::default()
+        };
+        let long: Vec<String> = (0..300)
+            .map(|index| format!("{index:03}{}", "x".repeat(240)))
+            .collect();
+        let cases: Vec<(&Path, InitOptions, Expected)> = vec![
+            (dir.path(), options(Some(" x"), Vec::new()), |error| {
+                matches!(error, Error::InvalidName { .. })
+            }),
+            (dir.path(), options(None, vec!["/a".to_owned()]), |error| {
+                matches!(error, Error::InvalidExclude { .. })
+            }),
+            (dir.path(), options(None, long), |error| {
+                matches!(error, Error::TooLarge { .. })
+            }),
+        ];
+        for (root, options, expected) in cases {
+            let (result, shown, read) = interactive(root, &options, answers);
+            let error = result.unwrap_err();
+            assert!(expected(&error), "{error:?}");
+            assert_eq!((shown.as_str(), read), ("", false), "{error:?}");
+        }
+        let missing = dir.path().join("missing");
+        let (result, shown, read) = interactive(&missing, &options(None, Vec::new()), answers);
+        assert!(matches!(result, Err(Error::Io { action: "list", .. })));
+        assert_eq!((shown.as_str(), read), ("", false));
+        fs::create_dir(dir.path().join(".vegapunk")).unwrap();
+        let (result, shown, read) = interactive(dir.path(), &options(None, Vec::new()), answers);
+        assert!(matches!(result, Err(Error::AlreadyExists)));
+        assert_eq!((shown.as_str(), read), ("", false));
+    }
+
+    #[test]
+    fn int_02_invalid_directory_name_is_asked() {
+        let parent = tempfile::tempdir().unwrap();
+        let root = parent.path().join(" x");
+        fs::create_dir(&root).unwrap();
+        project(&root);
+        let options = InitOptions {
+            interactive: true,
+            ..InitOptions::default()
+        };
+        let (result, shown, _) = interactive(&root, &options, b"\nacme\n");
+        result.unwrap();
+        assert_eq!(
+            shown,
+            "Project name: Invalid answer: \"\" cannot be the project name: it is empty\n\
+             Project name: Same as: vegapunk init --name='acme'\n"
+        );
+        let manifest = fs::read_to_string(root.join(".vegapunk/project.toml")).unwrap();
+        assert!(manifest.contains("name = \"acme\""), "{manifest}");
+    }
+
+    #[test]
+    fn int_07_ends_as_the_equivalent_command() {
+        /// Creates `.vegapunk` when the first answer is read, as another
+        /// process could while a person thinks.
+        struct Racing(std::path::PathBuf, &'static [u8]);
+        impl io::Read for Racing {
+            fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+                let _ = fs::create_dir(self.0.join(".vegapunk"));
+                self.1.read(buf)
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        project(dir.path());
+        let options = InitOptions {
+            interactive: true,
+            ..InitOptions::default()
+        };
+        let mut reader = io::BufReader::new(Racing(dir.path().to_path_buf(), b"acme\n"));
+        let mut shown = Vec::new();
+        let result = init_interactive(
+            dir.path(),
+            &options,
+            &mut Vec::new(),
+            &mut Interview::new(&mut reader, &mut shown),
+        );
+        assert!(matches!(result, Err(Error::AlreadyExists)), "{result:?}");
+        let shown = String::from_utf8(shown).unwrap();
+        assert!(
+            shown.ends_with("Same as: vegapunk init --name='acme'\n"),
+            "{shown}"
+        );
+        assert_eq!(entries(&dir.path().join(".vegapunk")), Vec::<String>::new());
     }
 
     #[test]

@@ -1,7 +1,7 @@
 //! Command-line interface: argument parsing and dispatch.
 
 use std::ffi::{OsStr, OsString};
-use std::io::{self, Write};
+use std::io::{self, BufRead, Write};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::PathBuf;
 
@@ -9,6 +9,7 @@ use clap::error::ErrorKind;
 use clap::{Arg, ArgAction, ArgMatches, Command};
 
 use crate::error::{Error, Status};
+use crate::interview::Interview;
 use crate::manifest::{Change, Layout};
 use crate::project::{self, InitOptions};
 use crate::report;
@@ -46,6 +47,12 @@ fn command() -> Command {
                         .action(ArgAction::Append)
                         .value_parser(clap::value_parser!(OsString))
                         .help("Do not detect inside this directory (repeatable)"),
+                )
+                .arg(
+                    Arg::new("interactive")
+                        .long("interactive")
+                        .action(ArgAction::SetTrue)
+                        .help("Ask what detection cannot settle; read the answers from standard input"),
                 )
                 .arg(json()),
         )
@@ -109,13 +116,16 @@ fn json() -> Arg {
 /// Runs one invocation of `vegapunk`.
 ///
 /// `args` includes the program name, as returned by [`std::env::args_os`].
-/// Requested output goes to `stdout`; diagnostics go to `stderr`.
+/// Requested output goes to `stdout`; diagnostics go to `stderr`. `stdin` is
+/// read only by `init --interactive` (ADR-007), whose questions go to
+/// `stderr`.
 /// `current_dir` is the result of reading the current directory; a failure
 /// matters only to a command that needs it, so `--help` still works in a
 /// deleted directory.
 pub fn run<I, T>(
     args: I,
     current_dir: io::Result<PathBuf>,
+    stdin: &mut dyn BufRead,
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
 ) -> Status
@@ -123,7 +133,7 @@ where
     I: IntoIterator<Item = T>,
     T: Into<OsString> + Clone,
 {
-    match execute(args, current_dir, stdout) {
+    match execute(args, current_dir, stdin, stdout, stderr) {
         Ok(()) => Status::Success,
         Err(error) => {
             // If standard error cannot be written either, nothing else can
@@ -137,7 +147,9 @@ where
 fn execute<I, T>(
     args: I,
     current_dir: io::Result<PathBuf>,
+    stdin: &mut dyn BufRead,
     stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
 ) -> Result<(), Error>
 where
     I: IntoIterator<Item = T>,
@@ -154,7 +166,7 @@ where
             report::write(stdout, &error.render().to_string())
         }
         Err(error) => Err(Error::Usage(escaped_diagnostic(error, &args))),
-        Ok(matches) => dispatch(&matches, current_dir, stdout),
+        Ok(matches) => dispatch(&matches, current_dir, stdin, stdout, stderr),
     }
 }
 
@@ -198,7 +210,9 @@ fn escape_arg(arg: &OsStr) -> OsString {
 fn dispatch(
     matches: &ArgMatches,
     current_dir: io::Result<PathBuf>,
+    stdin: &mut dyn BufRead,
     stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
 ) -> Result<(), Error> {
     let root = || {
         current_dir.map_err(|source| Error::Io {
@@ -221,8 +235,15 @@ fn dispatch(
                     .map(|paths| paths.cloned().collect())
                     .unwrap_or_default(),
                 json: arguments.get_flag("json"),
+                interactive: arguments.get_flag("interactive"),
             };
-            project::init(&root()?, &options, stdout)
+            if options.interactive {
+                // Standard input is read only on request (004-INT-01).
+                let mut questions = Interview::new(stdin, stderr);
+                project::init_interactive(&root()?, &options, stdout, &mut questions)
+            } else {
+                project::init(&root()?, &options, stdout)
+            }
         }
         Some(("project", arguments)) => project::show(&root()?, arguments.get_flag("json"), stdout),
         Some(("config", arguments)) => {
@@ -305,9 +326,84 @@ mod tests {
     fn invoke(args: &[&str]) -> (Status, String, String) {
         let (mut out, mut err) = (Vec::new(), Vec::new());
         let argv = std::iter::once("vegapunk").chain(args.iter().copied());
-        let status = run(argv, Ok(PathBuf::from(".")), &mut out, &mut err);
+        let status = run(
+            argv,
+            Ok(PathBuf::from(".")),
+            &mut &b""[..],
+            &mut out,
+            &mut err,
+        );
         let text = |bytes: Vec<u8>| String::from_utf8(bytes).unwrap();
         (status, text(out), text(err))
+    }
+
+    #[test]
+    fn int_01_option_is_parsed() {
+        for args in [
+            &["vegapunk", "init", "--interactive"][..],
+            &[
+                "vegapunk",
+                "init",
+                "--interactive",
+                "--name",
+                "x",
+                "--layout",
+                "single",
+                "--exclude",
+                "a",
+                "--json",
+            ],
+        ] {
+            let matches = command().try_get_matches_from(args).unwrap();
+            let init = matches.subcommand_matches("init").unwrap();
+            assert!(init.get_flag("interactive"), "{args:?}");
+        }
+        let matches = command()
+            .try_get_matches_from(["vegapunk", "init"])
+            .unwrap();
+        assert!(
+            !matches
+                .subcommand_matches("init")
+                .unwrap()
+                .get_flag("interactive")
+        );
+    }
+
+    #[test]
+    fn int_01_without_the_option_input_is_not_read() {
+        /// Records whether it was read.
+        struct Untouched(bool);
+        impl io::Read for Untouched {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                self.0 = true;
+                Ok(0)
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let mut untouched = Untouched(false);
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let status = run(
+            ["vegapunk", "init", "--name", "x"],
+            Ok(dir.path().to_path_buf()),
+            &mut io::BufReader::new(&mut untouched),
+            &mut out,
+            &mut err,
+        );
+        assert_eq!(status, Status::Success);
+        assert!(
+            !untouched.0,
+            "init read standard input without --interactive"
+        );
+        let mut untouched = Untouched(false);
+        let status = run(
+            ["vegapunk", "init", "--interactive", "--name", "y"],
+            Ok(dir.path().join("missing")),
+            &mut io::BufReader::new(&mut untouched),
+            &mut out,
+            &mut err,
+        );
+        assert_eq!(status, Status::Runtime);
+        assert!(!untouched.0, "init read standard input before its checks");
     }
 
     #[test]
@@ -332,6 +428,7 @@ mod tests {
         let status = run(
             ["vegapunk", "--help"],
             Ok(PathBuf::from(".")),
+            &mut &b""[..],
             &mut Failing(io::ErrorKind::StorageFull),
             &mut err,
         );
@@ -349,6 +446,7 @@ mod tests {
         let status = run(
             ["vegapunk", "--version"],
             Ok(PathBuf::from(".")),
+            &mut &b""[..],
             &mut FailsOnFlush,
             &mut err,
         );
@@ -360,7 +458,13 @@ mod tests {
     fn prj_01_missing_current_directory_is_a_runtime_error() {
         let gone = || Err(io::Error::from(io::ErrorKind::NotFound));
         let (mut out, mut err) = (Vec::new(), Vec::new());
-        let status = run(["vegapunk", "project"], gone(), &mut out, &mut err);
+        let status = run(
+            ["vegapunk", "project"],
+            gone(),
+            &mut &b""[..],
+            &mut out,
+            &mut err,
+        );
         assert_eq!(status, Status::Runtime);
         assert!(out.is_empty());
         assert!(
@@ -369,7 +473,13 @@ mod tests {
                 .starts_with("error: could not read the current directory:")
         );
         let (mut out, mut err) = (Vec::new(), Vec::new());
-        let status = run(["vegapunk", "--help"], gone(), &mut out, &mut err);
+        let status = run(
+            ["vegapunk", "--help"],
+            gone(),
+            &mut &b""[..],
+            &mut out,
+            &mut err,
+        );
         assert_eq!(status, Status::Success);
         assert!(!out.is_empty());
     }
@@ -380,6 +490,7 @@ mod tests {
         let status = run(
             ["vegapunk", "--help"],
             Ok(PathBuf::from(".")),
+            &mut &b""[..],
             &mut Failing(io::ErrorKind::BrokenPipe),
             &mut err,
         );
@@ -393,6 +504,7 @@ mod tests {
         let status = run(
             ["vegapunk", "--frobnicate"],
             Ok(PathBuf::from(".")),
+            &mut &b""[..],
             &mut out,
             &mut Failing(io::ErrorKind::BrokenPipe),
         );
