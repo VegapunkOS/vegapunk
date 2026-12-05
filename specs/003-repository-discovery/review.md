@@ -53,3 +53,28 @@ The audit found two defects, both fixed:
 2. **Incomplete detection.** `docs/project.md` said detection is incomplete only when something could hide a project marker or a declaration. It now lists discovery gaps too.
 
 This audit was done by the author; it is not an independent review.
+
+## 3. Dogfooding (AC-015)
+
+`vegapunk project` in this repository, at commit `8bef596` on branch `goal-004-repository-discovery`, exits 0 with detection complete:
+
+```
+Repository:
+  Version control      Git, branch goal-004-repository-discovery   .git
+  CI                   GitHub Actions                              .github/workflows/ci.yml
+  Code quality         Clippy                                      clippy.toml
+                       cargo-deny                                  deny.toml
+  Agent instructions   AGENTS.md                                   AGENTS.md
+                       Claude Code                                 CLAUDE.md
+  Documents            Architecture decisions                      docs/adr
+                       Contributing guide                          CONTRIBUTING.md
+                       License                                     LICENSE
+                       README                                      README.md
+                       Security policy                             SECURITY.md, docs/security.md
+  Not found:           test configuration
+```
+
+`vegapunk project --json` gives the same findings, with `head` as `{"state": "branch", "branch": "goal-004-repository-discovery"}`. Every finding AC-015 names is there. Two observations, kept as they are:
+
+- `docs/security.md`, this repository's threat model, counts as a security policy, because code hosts look for `SECURITY.md` in `docs` too and the documents category ignores case. Findings are observations by name, and judging them is goal 006's.
+- "Not found: test configuration" for a Rust project with 375 tests: Cargo's test runner needs no configuration file, which `docs/project.md` says next to the table.

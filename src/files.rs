@@ -446,9 +446,7 @@ pub fn walk(root: &Path, limits: &Limits, exclude: &[String]) -> Result<Listing,
             Listed::Failed(_, listed) => {
                 // The entries listed before the failure were work done, so
                 // they count, even though none of them is used.
-                if !hidden {
-                    remaining = remaining.saturating_sub(listed);
-                }
+                remaining = remaining.saturating_sub(cost(hidden, listed));
                 listing.gaps.push(Gap {
                     kind: GapKind::Unreadable,
                     path: directory,
@@ -456,9 +454,7 @@ pub fn walk(root: &Path, limits: &Limits, exclude: &[String]) -> Result<Listing,
                 continue;
             }
         };
-        if !hidden {
-            remaining = remaining.saturating_sub(entries.len());
-        }
+        remaining = remaining.saturating_sub(cost(hidden, entries.len()));
         let mut subdirectories = Vec::new();
         for entry in entries {
             let path = join(&directory, &entry.name);
@@ -493,6 +489,13 @@ pub fn walk(root: &Path, limits: &Limits, exclude: &[String]) -> Result<Listing,
         pending.extend(subdirectories.into_iter().rev());
     }
     Ok(listing)
+}
+
+/// What listing a directory of `listed` entries costs the walk's budget:
+/// nothing for a listed hidden directory, which has a limit of its own
+/// (003-DIS-05).
+const fn cost(hidden: bool, listed: usize) -> usize {
+    if hidden { 0 } else { listed }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
