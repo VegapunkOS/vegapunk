@@ -65,4 +65,4 @@ The author compared `docs/cli.md`, `docs/project.md`, `docs/security.md`, `docs/
 | 12 | Minor | `docs/security.md` promised exit 3 for an oversized manifest for every command, and the certification of exit 0 did not mention a closed output. | Fixed in both documents. |
 | 13 | Minor | The close-out evidence was missing at the reviewed commit. | Recorded in sections 3 and 4; CI follows the push. |
 
-The fixes were written test first, and `scripts/check --offline` passes after them.
+Each fix has a test. In this round the doctor's implementation was rewritten first and most of its tests updated or added after it, so these are not test-first fixes; mutation run 2 checks that the tests bite. `scripts/check --offline` passes after the fixes.
