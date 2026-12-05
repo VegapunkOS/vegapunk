@@ -278,3 +278,17 @@ Requested by the maintainer on 2026-12-04: everything tested, and every gap name
 | 001-DOC-05 | `s001_doc_05_agents_map_lists_every_source_and_test_file` | `AGENTS.md` lists every file in `src/` and `tests/` | Found a real gap on its first run: `src/lib.rs` was missing, and now `tests/docs.rs`; both added |
 
 The documentation tests are in the new `tests/docs.rs`, which also gives each of Spec 000's fourteen documentation and engineering requirements a structural test (recorded in Spec 000's review, section 11). After this audit, every requirement of both specs has a test named after it: 26 in Spec 000 and 40 in Spec 001. `scripts/check` passes with 222 tests on macOS arm64. The traceability check itself is a short script, not committed: for each requirement ID in `spec.md`, it looks for a test named after it.
+
+## 11. Defect found after the reviews
+
+Found on 2026-12-04 by Codex's review of the spec for goal 003 (spec 002), which read this parser to plan the `[detection]` table. Neither earlier round had reported it.
+
+| Field | Value |
+|---|---|
+| Requirement | 001-MAN-03: `project` is a table with `name` and an optional `layout` |
+| Defect | serde reads an array as a struct's fields in order, so `project = ["acme", "monorepo"]` was accepted as the name `acme` and the layout `monorepo`. Confirmed with the binary: `vegapunk project` exited 0. |
+| Fix | `parse` checks that `project` is a table, with the position of its value, before the typed parse. A string or a number for `project` now gets the same message instead of serde's. |
+| Test | `man_03_project_must_be_a_table`: two arrays, a string, and a number are refused at line 2, column 11; an inline table is still accepted. Shown to fail before the fix. |
+| Other change | `prj_05_one_quoted_value_is_cut_as_a_whole` used `project = "…"` to reach serde's string message, which no manifest reaches now. It gives `sanitize` the message in the form serde writes it. The message form stays handled: spec 002's `exclude` key will reach it again. `prj_05_whole_message_is_bounded` uses a long `layout` value in place of a long `project` string. |
+
+`scripts/check --offline` passes with 223 tests on macOS arm64. With the fixed build, `project = ["acme", "monorepo"]` gives `error: invalid manifest .vegapunk/project.toml:2:11: \`project\` must be a table` and exit code 3.

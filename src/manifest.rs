@@ -146,6 +146,14 @@ pub fn parse(bytes: &[u8]) -> Result<Manifest, Invalid> {
     // looked at, so a manifest from a newer Vegapunk gets a schema message.
     let head: Head = toml::from_str(text).map_err(|error| from_toml(text, &error))?;
     check_schema(text, head.schema)?;
+    // serde reads an array as a struct's fields in order, so `project` must be
+    // checked to be a table before the typed parse (001-MAN-03).
+    if let Some(project) = head.project.filter(|project| !project.get_ref().is_table()) {
+        return Err(Invalid {
+            problem: "`project` must be a table".to_owned(),
+            position: position(text, project.span().start),
+        });
+    }
     // Step 5: the original text again, so that errors keep their position.
     let file: FileIn = toml::from_str(text).map_err(|error| from_toml(text, &error))?;
     let span = file.project.name.span();
@@ -196,6 +204,7 @@ pub fn render(manifest: &Manifest) -> String {
 #[derive(Deserialize)]
 struct Head {
     schema: Option<Spanned<toml::Value>>,
+    project: Option<Spanned<toml::Value>>,
 }
 
 #[derive(Deserialize)]
@@ -503,6 +512,25 @@ mod tests {
     }
 
     #[test]
+    fn man_03_project_must_be_a_table() {
+        // serde would read an array as the struct's fields, in order.
+        for project in ["[\"acme\"]", "[\"acme\", \"monorepo\"]", "\"acme\"", "1"] {
+            let error = invalid(&format!("schema = 0\nproject = {project}\n"));
+            assert_eq!(error.problem, "`project` must be a table", "{project}");
+            assert_eq!(
+                error.position,
+                Some(Position {
+                    line: 2,
+                    column: 11
+                }),
+                "{project}"
+            );
+        }
+        let inline = parse(b"schema = 0\nproject = { name = \"acme\" }\n");
+        assert_eq!(inline, Ok(manifest("acme", None)));
+    }
+
+    #[test]
     fn man_03_name_is_required() {
         let error = invalid("schema = 0\n[project]\n");
         assert!(error.problem.contains("name"), "{error:?}");
@@ -593,26 +621,32 @@ mod tests {
 
     #[test]
     fn prj_05_one_quoted_value_is_cut_as_a_whole() {
+        // Since `project` is checked to be a table, no manifest reaches
+        // serde's string messages, so the message is built as serde writes it.
         for value in [
             format!("{}`{}", "A".repeat(80), "Z".repeat(80)),
-            format!("{}\\\"{}", "A".repeat(80), "Z".repeat(80)),
+            format!("{}\"{}", "A".repeat(80), "Z".repeat(80)),
         ] {
-            let error = invalid(&format!("schema = 0\nproject = \"{value}\"\n"));
-            let quoted = error
-                .problem
+            let problem = sanitize(&format!(
+                "invalid type: string {value:?}, expected struct ProjectIn"
+            ));
+            let quoted = problem
                 .strip_prefix("invalid type: string \"")
                 .and_then(|rest| rest.rsplit_once("\", expected "))
                 .map(|(quoted, _)| quoted)
                 .unwrap_or_default();
-            assert!(quoted.starts_with(&"A".repeat(80)), "{error:?}");
-            assert!(quoted.chars().count() <= 100, "{error:?}");
+            assert!(quoted.starts_with(&"A".repeat(80)), "{problem}");
+            assert!(quoted.chars().count() <= 100, "{problem}");
         }
     }
 
     #[test]
     fn prj_05_whole_message_is_bounded() {
         for manifest in [
-            format!("schema = 0\nproject = \"{}\"\n", "A".repeat(500)),
+            format!(
+                "schema = 0\n[project]\nname = \"a\"\nlayout = \"{}\"\n",
+                "A".repeat(500)
+            ),
             format!("schema = 0\n[project]\nname = [\"{}\"]\n", "B".repeat(500)),
         ] {
             let error = invalid(&manifest);
