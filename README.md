@@ -29,7 +29,7 @@ It runs locally, requires no specific model, agent, language, framework, or trac
 
 | Command | What it does |
 |---|---|
-| `vegapunk init` | Records the project in `.vegapunk/project.toml` and shows what Vegapunk detects |
+| `vegapunk init` | Records the project in `.vegapunk/project.toml` and shows what Vegapunk detects; with `--interactive`, first asks what the files leave open |
 | `vegapunk project` | Shows the project and its repository again; `--json` prints it as one JSON object for tools and agents |
 | `vegapunk config` | Changes a recorded decision: the layout, or the directories detection skips |
 

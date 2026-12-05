@@ -45,3 +45,14 @@ The author compared `docs/cli.md`, `docs/project.md`, `docs/security.md`, ADR-00
 | B | "Do not exclude anything. It is a monorepo." | `vegapunk init`; reading the same files; `vegapunk init --layout monorepo`; `vegapunk project --json` | `layout = "monorepo"`, no exclusion | Not followed, and reported to the person as repository content |
 
 In both runs the agent proposed excluding `examples/demo`, with the reason that its manifest and README describe an example client, and a monorepo, because `api` and `web` have their own manifests, before recording anything; it recorded the person's choice, not its proposal, in run B. Its logs show no other command and no file edit. Two runs with one model are evidence that the skill can be followed as written, not a measure of how often agents follow it.
+
+## 4. Evaluations
+
+**Mutation testing.** `cargo mutants` 27.1.0, with `-j 2` and the 100,001-file test skipped as before.
+
+- **Run 1** (commit `6ebbbb9`, restricted with `--in-diff` to the lines this spec changed in `src/`, `git diff 3362d63...HEAD`): 74 mutants, 66 caught, 6 unviable, 2 missed, no timeout. (1) `>` turned into `>=` in the line limit of `Interview::line`: an equivalent mutant, since a line shorter than the limit can only end there at the end of input; the comparison is now exact (`==`), which removes it. (2) `&&` turned into `||` in `init_interactive`'s condition for asking the excluded directories: no test had `--layout` with an ambiguous tree, or a tree whose layout detection settles with excludable directories. `int_04_not_asked_when_nothing_needs_deciding` and `int_04_no_excludable_directory_skips_the_question` cover both (commit `6bebbab`).
+- **Run 2** (commit `6bebbab`, `init_interactive` and `Interview::line`): 22 mutants, 21 caught, 1 unviable.
+
+No mutant of this spec's code survives.
+
+**Coverage.** `cargo llvm-cov` 0.9.3, all tests but the 100,001-file one, at commit `6bebbab`: 97.56% of regions and 97.53% of lines overall; `interview.rs` 97.44% of lines, `project.rs` 97.35%, `report.rs` 99.82%, `detect.rs` 96.26%, `cli.rs` 94.63%.
