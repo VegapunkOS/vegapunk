@@ -2,7 +2,9 @@
 
 **An engineering control plane for agentic software development.** Open source, local first, and vendor agnostic.
 
-> **Status: pre-alpha.** A `vegapunk` binary can mark a directory as a Vegapunk project and detect its technologies and layout, on top of the engineering rules the rest will be built on. None of the capabilities described below is implemented yet. See the [roadmap](docs/roadmap.md).
+[![CI](https://github.com/VegapunkOS/vegapunk/actions/workflows/ci.yml/badge.svg)](https://github.com/VegapunkOS/vegapunk/actions/workflows/ci.yml)
+
+> **Status: pre-alpha.** Today the `vegapunk` binary records a project, detects its technologies and layout, and changes the decisions it records, on top of the engineering rules the rest will be built on. The capabilities in [What Vegapunk is](#what-vegapunk-is) are the goal, not yet the product. Nothing has been released, and commands and the manifest format may still change. See the [roadmap](docs/roadmap.md).
 
 ## What Vegapunk is
 
@@ -23,6 +25,75 @@ It runs locally, requires no specific model, agent, language, framework, or trac
 - **Not a project management platform.** It can mirror work to trackers such as Linear, Jira, or GitHub Issues, but does not replace them.
 - **Not a general-purpose agent orchestrator.** It coordinates software engineering work, not arbitrary agent workflows.
 
+## What works today
+
+| Command | What it does |
+|---|---|
+| `vegapunk init` | Records the project in `.vegapunk/project.toml` and shows what Vegapunk detects |
+| `vegapunk project` | Shows the project again; `--json` prints it as one JSON object for tools and agents |
+| `vegapunk config` | Changes a recorded decision: the layout, or the directories detection skips |
+
+Vegapunk detects about 30 technologies, and whether a repository is one project or a monorepo, from file names and workspace declarations. When the files do not settle a question, it never guesses: it writes nothing and prints the exact commands that answer it.
+
+```console
+$ vegapunk init
+error: cannot tell whether this directory is one project or a monorepo
+Projects were found in more than one directory, and no workspace file declares them:
+  .                       Node.js   package.json
+  tests/fixtures/legacy   Rust      tests/fixtures/legacy/Cargo.toml
+Answer with one of:
+  vegapunk init --layout monorepo
+  vegapunk init --layout single
+Or exclude directories that are not part of the project, such as test fixtures:
+  vegapunk init --exclude <directory>
+
+$ vegapunk init --exclude tests/fixtures
+Created .vegapunk/project.toml
+
+Project:   acme
+Manifest:  .vegapunk/project.toml (schema 0)
+Layout:    single, detected from package.json
+Excluded:  "tests/fixtures"
+
+Components:
+  .   Node.js   package.json
+
+Detection: complete
+```
+
+The manifest records decisions only, never what Vegapunk can detect again, so it stays small and reviewable:
+
+```toml
+# Vegapunk project manifest. Format: docs/project.md in the Vegapunk repository.
+schema = 0
+
+[project]
+name = "acme"
+
+[detection]
+exclude = ["tests/fixtures"]
+```
+
+Later, `vegapunk config` changes a decision without editing TOML, for example `vegapunk config set layout single` or `vegapunk config add exclude examples`. Running the same command again is safe:
+
+```console
+$ vegapunk config set layout single
+Updated .vegapunk/project.toml: layout = "single"
+$ vegapunk config set layout single
+No change: layout is already "single"
+```
+
+### What Vegapunk promises
+
+- **It stays in the current directory.** It reads and writes nothing outside it, and never follows a symbolic link out of it.
+- **It runs nothing.** It never executes code from your repository, Git included, opens no network connection, and reads no credentials.
+- **It writes one file.** `init` creates `.vegapunk/project.toml`, and `config` replaces that file and no other, both through a temporary file and an atomic rename.
+- **It never overwrites your edits.** If you edited the manifest by hand, `config` changes nothing and shows the edit to make yourself.
+- **It is deterministic.** The same files always give the same report and the same manifest bytes.
+- **Its exit codes mean something:** 0 for success, 2 for a usage error, 3 for a runtime error ([ADR-003](docs/adr/003-exit-code-contract.md)). Agents can rely on them.
+
+[docs/cli.md](docs/cli.md) is the full command contract, and [docs/project.md](docs/project.md) has the manifest format and the detection rules.
+
 ## Build from source
 
 Requirements: [rustup](https://rustup.rs). The pinned toolchain installs itself from `rust-toolchain.toml`.
@@ -34,9 +105,9 @@ cargo install --locked --path .
 vegapunk --version
 ```
 
-Tier 1 platforms: Linux x86_64 and macOS arm64. The CI workflow tests both. Other platforms are untested.
+`cargo install` puts the binary in `~/.cargo/bin`, which must be on your `PATH`.
 
-## Usage
+Tier 1 platforms: Linux x86_64 and macOS arm64. The CI workflow tests both. Other Unix-like systems are untested, and Windows is not supported yet.
 
 ```console
 $ vegapunk --help
@@ -55,23 +126,29 @@ Options:
   -V, --version  Print version
 ```
 
-In a repository, `vegapunk init` records the project in `.vegapunk/project.toml` and shows what Vegapunk detects. `vegapunk project` shows it again later, and `--json` prints it for tools:
+## How Vegapunk is built
 
-```console
-$ vegapunk init
-Created .vegapunk/project.toml
+Vegapunk is built the way it will ask agents to work:
 
-Project:   vegapunk
-Manifest:  .vegapunk/project.toml (schema 0)
-Layout:    single, detected from Cargo.toml
+- **Specification first.** Every increment starts as a specification under [specs/](specs/), with requirements, acceptance criteria, a plan, and tasks. Every requirement has a test named after its ID.
+- **Evidence over claims.** Each increment's `review.md` records the acceptance evidence, mutation testing, coverage, and reviews by a second model. A claim without evidence does not count.
+- **Decisions on record.** Hard-to-reverse choices are [architecture decision records](docs/adr/README.md), and the [constitution](docs/constitution.md) lists the principles and how each one is checked.
+- **Quality gates.** `scripts/check` runs formatting, Clippy with warnings as errors, every test, a release build, and a dependency policy. CI runs the same script on both tier-1 platforms. There is no `unsafe` code.
+- **Security by design.** The [security baseline](docs/security.md) describes the threat model and the rules each new capability must follow.
 
-Components:
-  .   Rust   Cargo.toml
+## Roadmap
 
-Detection: complete
-```
+Built in small increments, each one a specification with its evidence:
 
-When the files do not settle whether a repository is one project or a monorepo, `init` writes nothing and prints the exact command that answers the question. `vegapunk config` changes a recorded decision later, for example `vegapunk config add exclude tests/fixtures` to keep test fixtures out of detection, or `vegapunk config set layout monorepo`. See [docs/project.md](docs/project.md) for the manifest and the detection rules, and [docs/cli.md](docs/cli.md) for the commands, exit codes, and output contract.
+| Goal | Increment | Status |
+|---|---|---|
+| 001 | Foundation: CLI, quality gates, security baseline, decision records | Done |
+| 002 | Project Manifest, with technology and layout detection | Done |
+| 003 | Project Configuration: excluded directories and `vegapunk config` | Done |
+| 004 | Repository Discovery | Next |
+| 005–006 | Adaptive Project Inception, Project Doctor | Planned for v0.1 |
+
+Engineering standards, specifications and tasks, agent execution, and independent verification follow. The [roadmap](docs/roadmap.md) has every phase and the open research.
 
 ## Documentation
 
@@ -86,6 +163,7 @@ When the files do not settle whether a repository is one project or a monorepo, 
 | [Decisions](docs/adr/README.md) | Architecture decision records |
 | [Research](docs/research/README.md) | Research reports kept as inputs to decisions |
 | [Specifications](specs/) | One directory per increment: spec, plan, tasks, and review |
+| [AGENTS.md](AGENTS.md) | Commands, repository map, and rules for coding agents working on Vegapunk |
 
 ## Contributing
 

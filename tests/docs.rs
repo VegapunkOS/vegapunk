@@ -629,6 +629,57 @@ fn s002_doc_01_adr_005_amends_adr_004() {
     assert!(adr_004.contains("- **Amended by:** [ADR-005](005-manifest-updates.md) rule 7"));
 }
 
+/// The binary's output for `args` in `dir`, run with an empty environment
+/// except `LLVM_PROFILE_FILE`, as in `vegapunk`.
+fn output_in(dir: &Path, args: &[&str]) -> std::process::Output {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_vegapunk"));
+    command.args(args).current_dir(dir).env_clear();
+    if let Some(profile) = std::env::var_os("LLVM_PROFILE_FILE") {
+        command.env("LLVM_PROFILE_FILE", profile);
+    }
+    command.output().expect("the binary should start")
+}
+
+#[test]
+fn s002_doc_01_readme_examples_match_the_binary() {
+    let parent = tempfile::tempdir().expect("a temporary directory");
+    let dir = parent.path().join("acme");
+    fs::create_dir_all(dir.join("tests/fixtures/legacy")).expect("the tree");
+    fs::write(dir.join("package.json"), "{\"name\":\"acme\"}\n").expect("package.json");
+    fs::write(
+        dir.join("tests/fixtures/legacy/Cargo.toml"),
+        "[package]\nname = \"legacy\"\nversion = \"0.1.0\"\n",
+    )
+    .expect("Cargo.toml");
+    let text = |bytes: Vec<u8>| String::from_utf8(bytes).expect("UTF-8 output");
+    let readme = read("README.md");
+
+    let undecided = output_in(&dir, &["init"]);
+    assert_eq!(undecided.status.code(), Some(2));
+    let created = output_in(&dir, &["init", "--exclude", "tests/fixtures"]);
+    assert_eq!(created.status.code(), Some(0));
+    let session = format!(
+        "$ vegapunk init\n{}\n$ vegapunk init --exclude tests/fixtures\n{}```",
+        text(undecided.stderr),
+        text(created.stdout)
+    );
+    assert!(readme.contains(&session), "README.md lacks:\n{session}");
+
+    let manifest = fs::read_to_string(dir.join(".vegapunk/project.toml")).expect("a manifest");
+    let block = format!("```toml\n{manifest}```");
+    assert!(readme.contains(&block), "README.md lacks:\n{block}");
+
+    let mut changes = String::new();
+    for _ in 0..2 {
+        let changed = output_in(&dir, &["config", "set", "layout", "single"]);
+        assert_eq!(changed.status.code(), Some(0));
+        changes.push_str("$ vegapunk config set layout single\n");
+        changes.push_str(&text(changed.stdout));
+    }
+    let block = format!("{changes}```");
+    assert!(readme.contains(&block), "README.md lacks:\n{block}");
+}
+
 #[test]
 fn s002_doc_01_other_documents_describe_config() {
     for (document, statement) in [
