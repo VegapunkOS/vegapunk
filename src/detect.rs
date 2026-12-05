@@ -41,6 +41,17 @@ impl RelPath {
         self.0 == b"."
     }
 
+    /// True when a component starts with `.`, as `.github/workflows` does
+    /// (001-DET-01). The project directory itself has no hidden component.
+    #[must_use]
+    pub fn has_hidden_component(&self) -> bool {
+        !self.is_root()
+            && self
+                .0
+                .split(|&byte| byte == b'/')
+                .any(|component| component.starts_with(b"."))
+    }
+
     /// The directory that contains this path; `.` for a top-level entry.
     #[must_use]
     pub fn parent(&self) -> Self {
@@ -140,7 +151,20 @@ impl RootFile {
     }
 }
 
-/// What the walk found: the input of [`analyze`].
+/// What the walk learned of `.git/HEAD` (Spec 003, plan D-02).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum HeadFile {
+    /// No `HEAD` regular file was listed in a `.git` directory.
+    #[default]
+    NotRead,
+    /// `HEAD` was listed but failed a check, could not be read, or was too large.
+    Unusable,
+    /// The bytes of `HEAD`, within the size limit.
+    Read(Vec<u8>),
+}
+
+/// What the walk found: the input of [`analyze`] and of
+/// [`crate::discover::findings`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Listing {
     /// Regular files whose name is a marker, in any order.
@@ -149,6 +173,10 @@ pub struct Listing {
     pub root_files: Vec<(RootFile, Vec<u8>)>,
     /// Gaps found by the walk.
     pub gaps: Vec<Gap>,
+    /// Entries that match a discovery marker, in walk order (Spec 003).
+    pub discovered: Vec<(RelPath, crate::discover::Entry)>,
+    /// What `.git/HEAD` held, if the walk read it (003-VCS-02).
+    pub head: HeadFile,
 }
 
 /// One technology of a component, with the files that prove it.

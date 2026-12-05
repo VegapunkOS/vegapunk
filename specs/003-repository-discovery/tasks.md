@@ -63,7 +63,7 @@ RD-001 and RD-002 can run in parallel.
 
 ### Task 2 · RD-002 · Discovery markers, the head, and findings
 
-- **Status:** Not started
+- **Status:** Done. The tests ran red against stubs first (12 of 16 failed; the 4 that passed check rejections and labels). `Category::lowercase` was added for the `Not found:` row, and `Listing`'s new fields are `crate::discover::Entry` and `detect::HeadFile`. `AGENTS.md` and `docs/architecture.md` list the new module, as `tests/docs.rs` requires.
 - **Depends on:** nothing
 - **Size:** M
 - **Covers:** 003-DIS-01, 003-DIS-03, 003-DIS-04, 003-DIS-06, 003-VCS-01, the grammar of 003-VCS-02 (D-01, D-03, D-04)
@@ -84,10 +84,10 @@ pub fn findings(listing: &Listing) -> Vec<Finding>;
 pub const LISTED_HIDDEN: [&str; 7];
 ```
 
-- [ ] **Step 1: Write the failing tests:** `dis_03_patterns` (each pattern kind with its accepted and rejected names, including the configuration extensions, `jest.config.js.bak`, `eslint.config.js.example`, `README.md.orig`, `LICENSE-MIT`, `.github/workflows/.yml`); `dis_03_places_and_entry_types` (a marker in the wrong directory or of the wrong type matches nothing; `Anywhere` never matches in a hidden directory); `dis_03_no_entry_matches_two_markers` (every pattern's sample names checked against the whole table); `dis_04_documents_ignore_ascii_case`; `dis_04_case_folding_is_ascii_only`; `dis_04_other_categories_compare_bytes`; `vcs_01_version_control_markers`; `vcs_02_branch_names` (each rule of D-03, accepted and rejected, 255 and 256 bytes); `vcs_02_head_contents` (every content of AC-002); `dis_01_findings_group_by_name` and `dis_01_one_finding_per_name`; `dis_06_findings_are_sorted`; `vcs_01_git_file_is_a_file_head`.
-- [ ] **Step 2: Run** `cargo test --locked --lib discover`: compile failure, then failures.
-- [ ] **Step 3: Implement** D-01, D-03, and D-04.
-- [ ] **Step 4: Run** the tests and `scripts/check`. **Commit:** `Add the discovery markers, the head grammar, and findings`.
+- [x] **Step 1: Write the failing tests:** `dis_03_patterns` (each pattern kind with its accepted and rejected names, including the configuration extensions, `jest.config.js.bak`, `eslint.config.js.example`, `README.md.orig`, `LICENSE-MIT`, `.github/workflows/.yml`); `dis_03_places_and_entry_types` (a marker in the wrong directory or of the wrong type matches nothing; `Anywhere` never matches in a hidden directory); `dis_03_no_entry_matches_two_markers` (every pattern's sample names checked against the whole table); `dis_04_documents_ignore_ascii_case`; `dis_04_case_folding_is_ascii_only`; `dis_04_other_categories_compare_bytes`; `vcs_01_version_control_markers`; `vcs_02_branch_names` (each rule of D-03, accepted and rejected, 255 and 256 bytes); `vcs_02_head_contents` (every content of AC-002); `dis_01_findings_group_by_name` and `dis_01_one_finding_per_name`; `dis_06_findings_are_sorted`; `vcs_01_git_file_is_a_file_head`.
+- [x] **Step 2: Run** `cargo test --locked --lib discover`: compile failure, then failures.
+- [x] **Step 3: Implement** D-01, D-03, and D-04.
+- [x] **Step 4: Run** the tests and `scripts/check`. **Commit:** `Add the discovery markers, the head grammar, and findings`.
 
 **Done when:** the tests pass and no existing test changes.
 

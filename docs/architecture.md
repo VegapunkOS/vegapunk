@@ -34,6 +34,7 @@ The modules follow a logical ports-and-adapters split inside one package (R10): 
 | `src/project.rs` | Application | `init`, `show`, and `config`: coordinate the manifest, detection, the report, and the filesystem. |
 | `src/manifest.rs` | Domain | The manifest: parsing, validation, rendering, and the changes `config` makes. No I/O. |
 | `src/detect.rs` | Domain | The marker table, components, workspace declarations, and the layout rule. No I/O. |
+| `src/discover.rs` | Domain | The discovery markers, the head of `.git/HEAD`, and the repository's findings ([ADR-006](adr/006-discovery-reads-names.md)). No I/O. |
 | `src/report.rs` | Interface | The report as text and JSON, the undecided-layout message, and writing requested output. |
 | `src/files.rs` | Infrastructure | The only module that touches the filesystem: the bounded walk, reading the manifest, creating it, and replacing it safely. |
 | `src/text.rs` | Interface | Escaping of untrusted text. |

@@ -5,6 +5,7 @@
 
 pub mod cli;
 pub mod detect;
+pub mod discover;
 pub mod error;
 pub mod files;
 pub mod manifest;
