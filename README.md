@@ -178,7 +178,7 @@ Built in small increments, each one a specification with its evidence:
 | 002 | Project Manifest, with technology and layout detection | Done |
 | 003 | Project Configuration: excluded directories and `vegapunk config` | Done |
 | 004 | Repository Discovery: version control, CI, tooling, agent instructions, and documents | In review ([#4](https://github.com/VegapunkOS/vegapunk/pull/4)) |
-| 005 | Adaptive Project Inception: `vegapunk init --interactive`, suggested exclusions, and an Agent Skill | Implemented; in review |
+| 005 | Adaptive Project Inception: `vegapunk init --interactive`, suggested exclusions, and an Agent Skill | In review ([#5](https://github.com/VegapunkOS/vegapunk/pull/5)) |
 | 006 | Project Doctor | Planned for v0.1 |
 
 Engineering standards, specifications and tasks, agent execution, and independent verification follow. The [roadmap](docs/roadmap.md) has every phase and the open research.
