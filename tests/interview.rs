@@ -361,6 +361,67 @@ fn int_03_only_the_name() {
 }
 
 #[test]
+fn int_04_not_asked_when_nothing_needs_deciding() {
+    // `--layout` given: the excluded directories are not asked.
+    let (_parent, dir) = m();
+    let output = run_with(
+        &dir,
+        &["init", "--interactive", "--layout", "monorepo"],
+        b"\n",
+    );
+    assert_eq!(code(output.status), Some(0), "{}", text(&output.stderr));
+    assert_eq!(
+        text(&output.stderr),
+        "Project name [shop]: Same as: vegapunk init --layout monorepo --name='shop'\n"
+    );
+
+    // A layout detection settles, with excludable directories: not asked either.
+    let (_parent, dir) = named_dir("ws");
+    tree(
+        &dir,
+        &[
+            ("Cargo.toml", "[workspace]\nmembers = [\"crates/*\"]\n"),
+            ("crates/a/Cargo.toml", "[package]\n"),
+            ("crates/b/Cargo.toml", "[package]\n"),
+        ],
+    );
+    let output = run_with(&dir, &["init", "--interactive"], b"\n");
+    assert_eq!(code(output.status), Some(0), "{}", text(&output.stderr));
+    assert_eq!(
+        text(&output.stderr),
+        "Project name [ws]: Same as: vegapunk init --name='ws'\n"
+    );
+}
+
+#[test]
+fn int_04_no_excludable_directory_skips_the_question() {
+    if !permissions_apply() {
+        return;
+    }
+    let (_parent, dir) = named_dir("acme");
+    tree(&dir, &[("Cargo.toml", "[package]\n")]);
+    let secret = dir.join("secret");
+    fs::create_dir(&secret).expect("a directory");
+    fs::set_permissions(&secret, fs::Permissions::from_mode(0o000)).expect("chmod");
+    let output = run_with(&dir, &["init", "--interactive"], b"\nsingle\n");
+    fs::set_permissions(&secret, fs::Permissions::from_mode(0o755)).expect("chmod back");
+    assert_eq!(code(output.status), Some(0), "{}", text(&output.stderr));
+    assert_eq!(
+        text(&output.stderr),
+        "Project name [acme]: \
+         Detection is incomplete, so a project or a workspace file could be missing:\n\
+         \x20 could not read: secret\n\
+         Found so far:\n\
+         \x20 .   Rust   Cargo.toml\n\
+         Is this one project or a monorepo?\n\
+         \x20 1  single     one project\n\
+         \x20 2  monorepo   several projects in one repository\n\
+         Answer with a number or a name: \
+         Same as: vegapunk init --layout single --name='acme'\n"
+    );
+}
+
+#[test]
 fn int_06_invalid_answers() {
     // A name with U+202E, then a valid one.
     let (_parent, dir) = m();

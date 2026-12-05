@@ -125,7 +125,7 @@ impl<'a> Interview<'a> {
         let mut bytes = Vec::new();
         self.read_line(&mut bytes, MAX_ANSWER_BYTES + 1)?;
         // After the longest answer and `\r`, only `\n` can end the line in time.
-        if bytes.len() > MAX_ANSWER_BYTES && bytes.last() == Some(&b'\r') {
+        if bytes.len() == MAX_ANSWER_BYTES + 1 && bytes.last() == Some(&b'\r') {
             self.read_line(&mut bytes, 1)?;
         }
         if bytes.is_empty() {
