@@ -88,6 +88,8 @@ Repository:
 - **Run 1** (commit `8bef596`): 146 mutants, 134 caught, 11 unviable, 1 missed, no timeout. The missed mutant turned `if !hidden` into `if hidden` where a listing fails partway, so that a listed hidden directory's entries would count against the walk's budget. A real filesystem cannot make a listing fail after some entries in a test, so the budget's cost is now one function, `files::cost`, used on both paths (commit `106c57f`).
 - **Run 2** (commit `106c57f`, `src/files.rs` only): 25 mutants, 24 caught, 1 unviable.
 
+- **Run 3** (commit `974bbfd`, the lines the round-1 fixes changed in `src/`): 20 mutants, 20 caught.
+
 No mutant of this spec's code survives.
 
 **Coverage.** `cargo llvm-cov` 0.9.3, all tests but the 100,001-file one, at commit `106c57f`: 97.50% of regions and 97.25% of lines overall; `discover.rs` 95.81% of lines, `report.rs` 99.80%, `text.rs` 100%, `files.rs` 96.70%, `detect.rs` 95.40%. The uncovered lines of this spec's code are the `const fn` constructors of the discovery table, evaluated at compile time as Spec 001's are, and the unreachable error branch of JSON serialization.
@@ -115,3 +117,56 @@ The reviewer ran `cargo test --locked` (375 tests), `scripts/check --offline`, a
 | 9 | Minor | AC-016 was still open: no mutation, coverage, or CI evidence at the reviewed commit. | Mutation testing and coverage were recorded in section 4 after the reviewed commit; CI waits for the maintainer's authorization to push. |
 
 **These fixes were written by the author; round 2 re-verifies them.**
+
+## 6. Code review, round 2
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-05 |
+| Reviewer | Codex CLI 0.169.1, as in round 1 |
+| Target | Commit `974bbfd`: the round-1 fixes |
+
+The reviewer reran `scripts/check --offline` (378 tests) and `git diff --check`, its round-1 probes, and new ones: the `!early` case at the real 100,000-entry limit, with an oversized `.buildkite` as well, in two creation orders (byte-identical JSON); every bidirectional case through `init`, `config`, a directory name, and manifests, raw and TOML-escaped; `ref: refs/heads/HEAD` against `git check-ref-format --branch`; a FIFO `HEAD`; and a 220,249-byte report through the new `run_in`. It also ran `cargo mutants` on the fix commit (20 caught) and `cargo llvm-cov` (97.31% of lines).
+
+| Round-1 item | Round 2 |
+|---|---|
+| 1. Raw bidirectional characters in diagnostics | Fixed |
+| 2. The walk's budget hid the hidden directories | Fixed |
+| 3. `HEAD` as a branch | Fixed |
+| 4. The extra byte read from `HEAD` | Fixed |
+| 5. Timeouts in tests | Fixed |
+| 6. The property test | Fixed |
+| 7. The promise about secrets | Partly fixed: the SEC-A01 row still said secret-like content never appears (new finding below, fixed) |
+| 8. The walk's limit in `docs/project.md` | Fixed |
+| 9. AC-016's evidence | Partly fixed: CI has not run for the branch |
+
+| # | Severity | Finding | Disposition |
+|---|---|---|---|
+| 1 | Minor | The narrower rules for names and paths have no ADR, and Specs 001 and 002 do not point to them. | Cross-links added to 001-MAN-03 and 002-CFG-02. No ADR: schema 0 is unreleased (ADR-005 rule 7), the per-key rules of the format live in the specifications and `docs/project.md`, as 002-CFG-02's did without an ADR, and narrowing them is reversible: relaxing them later breaks no manifest. Decided under the maintainer's delegation. |
+| 2 | Minor | `docs/security.md` said every read limit makes detection incomplete and never fails a command, which is wrong for `HEAD` (the head is unknown) and for the manifest (exit code 3). | Fixed: the row states each limit's outcome. |
+| — | Minor | Round-1 item 7: SEC-A01 still promised that secret-like `HEAD` content never appears. | Fixed: the row says that content which is not a valid branch name is withheld, and that a valid name is shown even if it looks like a token. |
+
+**These fixes are wording only, written by the author, and not re-verified by the reviewer.** Plan D-08 allows two rounds; round 2 found no blocker or major issue, so there is no round 3.
+
+## 7. Acceptance criteria
+
+"Pass" means the named tests passed in `scripts/check --offline` on macOS arm64 at the close-out commit. Linux-only parts run in CI, which needs the maintainer's authorization to push.
+
+| AC | Evidence | Result |
+|---|---|---|
+| AC-001 | `dis_01_full_repository`: the exact text section of `init`, equal to `project`'s, and the JSON of both | Pass |
+| AC-002 | `vcs_02_head_cases` (black box, every content and special file), `vcs_02_read_head`, `vcs_02_head_contents`, `vcs_02_branch_names` | Pass |
+| AC-003 | `dis_03_wrong_places_and_types`, `dis_03_patterns`, `dis_03_places_and_entry_types` | Pass |
+| AC-004 | `dis_03_links_are_not_followed` (a FIFO behind the linked `.git`, under a timeout), `dis_03_symbolic_links_prove_nothing` | Pass |
+| AC-005 | `dis_05_hidden_directories_stay_unwalked`, `dis_05_nothing_below_is_listed` | Pass |
+| AC-006 | `dis_05_exclusions`, `dis_03_excluded_directory_marker_is_no_evidence`, `dis_05_excluded_hidden_directory_is_not_entered` | Pass |
+| AC-007 | `s003_det_01_discovery_gap`, `s003_det_01_discovery_gap_keeps_the_layout`, `s003_det_01_unreadable_git_is_a_discovery_gap` | Pass |
+| AC-008 | `dis_05_hidden_budget_is_separate` (paired fixtures at a small walk budget), `dis_05_budget` (1,001 workflows), `dis_05_hidden_directories_are_listed_after_the_walk_stops` | Pass |
+| AC-009 | `det_06_creation_order_does_not_change_the_listing` (findings and both reports), `dis_06_findings_are_sorted` | Pass |
+| AC-010 | `rep_01_nothing_found` (black box and unit) | Pass |
+| AC-011 | `rep_01_shortening_and_documents`, `rep_01_evidence_is_shortened_after_three` | Pass |
+| AC-012 | `rep_03_hostile_names` (the name that is not valid UTF-8 on Linux only), `rep_03_json_escapes_*`, `rep_03_bidirectional_names_are_refused` | Pass on macOS; the Linux part runs in CI |
+| AC-013 | `dis_02_nothing_runs`, with the static ban on starting processes | Pass |
+| AC-014 | `s003_doc_01_marker_tables_match_docs` and the audit in section 2 | Pass |
+| AC-015 | Section 3 | Pass |
+| AC-016 | Sections 4 to 6; CI | Open: CI, after the maintainer authorizes the push |

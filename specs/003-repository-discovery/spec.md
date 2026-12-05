@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Draft, written under the maintainer's delegation (2026-12-05), revised after the Codex review ([review.md](review.md), section 1) |
+| Status | Implemented under the maintainer's delegation (2026-12-05); in review. Revised after the Codex reviews ([review.md](review.md), sections 1, 5, and 6) |
 | Phase | 01 — Project Inception |
 | Goal | Goal 004 — Repository Discovery |
 | Target release | Part of v0.1 (Project Foundation; see the [roadmap](../../docs/roadmap.md#3-releases)) |

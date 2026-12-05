@@ -90,7 +90,7 @@ Every requirement ID (`001-XXX-NN`) appears in the name of a test that verifies 
 |---|---|
 | 001-MAN-01 | The manifest is the file `.vegapunk/project.toml` in the project directory. It is UTF-8 TOML of at most 64 KiB. |
 | 001-MAN-02 | The manifest has a top-level integer key `schema`. This spec defines schema 0. Vegapunk reads only schema 0. A manifest with any other value, a missing `schema`, or a `schema` that is not an integer is rejected with a message that names the value found and the schema this version reads. |
-| 001-MAN-03 | The `[project]` table has a required `name` and an optional `layout`. `name` is a string of 1 to 100 characters, with no control characters and no leading or trailing whitespace. `layout` is `"single"` or `"monorepo"`, and it is present only when someone decided it. |
+| 001-MAN-03 | The `[project]` table has a required `name` and an optional `layout`. `name` is a string of 1 to 100 characters, with no control characters and no leading or trailing whitespace. `layout` is `"single"` or `"monorepo"`, and it is present only when someone decided it. Spec 003 narrows this rule: a name has no Unicode bidirectional formatting character either (003-REP-03). |
 | 001-MAN-04 | Any other key or table, at any level, makes the manifest invalid. The message names the key. |
 | 001-MAN-05 | The manifest stores decisions only. Detected technologies, components, and a detected layout are never written to it. |
 | 001-MAN-06 | The manifest `vegapunk init` writes depends only on the decisions it records: the same name and layout always produce the same bytes. |

@@ -155,7 +155,7 @@ pub const LISTED_HIDDEN: [&str; 7];
 
 ### Task 7 · RD-007 · Close-out
 
-- **Status:** In progress. Dogfooding, traceability, mutation testing, coverage, and code-review round 1 are recorded (review sections 3 to 5); round 1's fixes go to round 2. Pushing, the pull request, and CI wait for the maintainer's authorization; ratifying ADR-006 is the maintainer's.
+- **Status:** In progress. Dogfooding, traceability, mutation testing, coverage, both code-review rounds, and the acceptance table are recorded (review sections 3 to 7). Pushing, the pull request, and CI wait for the maintainer's authorization; ratifying ADR-006 is the maintainer's.
 - **Depends on:** RD-006
 - **Size:** M
 - **Covers:** AC-015, AC-016
