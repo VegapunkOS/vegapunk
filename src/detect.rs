@@ -212,6 +212,20 @@ pub enum Reason {
 }
 
 impl Reason {
+    /// Why detection cannot decide, as a phrase for people.
+    #[must_use]
+    pub const fn describe(self) -> &'static str {
+        match self {
+            Self::SeveralProjects => {
+                "projects were found in more than one directory, and no workspace file declares them"
+            }
+            Self::DeclaredWithoutProjects => {
+                "a workspace file is present, but projects were found in fewer than two directories"
+            }
+            Self::Incomplete => "detection is incomplete",
+        }
+    }
+
     /// The value used in JSON reports.
     #[must_use]
     pub const fn as_str(self) -> &'static str {

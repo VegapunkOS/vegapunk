@@ -137,15 +137,7 @@ pub fn text(report: &Report<'_>) -> String {
 
 /// Why detection cannot decide, as a phrase.
 const fn explain(reason: Reason) -> &'static str {
-    match reason {
-        Reason::SeveralProjects => {
-            "projects were found in more than one directory, and no workspace file declares them"
-        }
-        Reason::DeclaredWithoutProjects => {
-            "a workspace file is present, but projects were found in fewer than two directories"
-        }
-        Reason::Incomplete => "detection is incomplete",
-    }
+    reason.describe()
 }
 
 /// A path for people to read: lossy UTF-8 with control characters escaped.
