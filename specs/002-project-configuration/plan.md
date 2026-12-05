@@ -87,7 +87,7 @@ A manifest is canonical when `render(&parse(bytes)?) == bytes`.
 
 A failure in steps 3 to 5 removes the temporary file, and only it; if that fails too, `LeftBehind` names it (002-CMD-08). `after_cleanup(cause, removal)` makes that decision apart from the filesystem, so a failed removal can be tested. `project::with_edit` adds the edit by hand to a refusal, also inside `LeftBehind`. Access control lists, extended attributes, and file flags are not copied (ADR-005). The assumption of Spec 001 section 2 still holds, including against a second Vegapunk command: no lock is taken.
 
-Why not restore the old manifest when the report cannot be written, as `init` removes what it created? A second replacement can fail in its own ways, and `config` is idempotent: after an exit code 3, running the same command again makes the change or reports it in effect, once any temporary file the message named is removed. `init` cannot be rerun once `.vegapunk` exists, so it undoes; `config` does not need to.
+Why not restore the old manifest when the report cannot be written, as `init` removes what it created? A second replacement can fail in its own ways, and `config` is idempotent: after an exit code 3 that says the change was made, running the same command again reports it in effect. `init` cannot be rerun once `.vegapunk` exists, so it undoes; `config` does not need to.
 
 ### D-05 · Detection
 

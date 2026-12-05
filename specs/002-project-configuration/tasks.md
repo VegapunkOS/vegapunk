@@ -172,7 +172,7 @@ pub fn is_canonical(bytes: &[u8], manifest: &Manifest) -> bool;
 
 ### Task 8 · PC-008 · Close-out
 
-- **Status:** In progress. Dogfooding, traceability, mutation testing, coverage, and code-review round 1 are done and recorded (review sections 3 to 6); round 2, CI, and the pull request remain.
+- **Status:** In progress. Dogfooding, traceability, mutation testing, coverage, and both code-review rounds are done and recorded (review sections 3 to 7). Pushing, the pull request, and CI wait for the maintainer's authorization; ratifying ADR-005 is the maintainer's.
 - **Depends on:** PC-007
 - **Size:** M
 - **Covers:** AC-018; the definition of done
@@ -182,7 +182,7 @@ pub fn is_canonical(bytes: &[u8], manifest: &Manifest) -> bool;
 - [x] **Step 2:** `scripts/check` and `scripts/check --offline`; the traceability check (every requirement ID of `spec.md` names a test).
 - [x] **Step 3:** `cargo mutants` on the changed modules; kill or justify every survivor in `review.md`.
 - [x] **Step 4:** `cargo llvm-cov`; record coverage of the changed modules and explain any uncovered branch.
-- [ ] **Step 5:** Codex code review, up to two rounds, as for Spec 001. Mark author-written fixes as not re-verified until a reviewer checks them.
+- [x] **Step 5:** Codex code review, up to two rounds, as for Spec 001. Mark author-written fixes as not re-verified until a reviewer checks them.
 - [ ] **Step 6:** Push and open a draft pull request on `goal-002-project-manifest`; record the CI run.
 - [ ] **Step 7:** Ask the maintainer to ratify ADR-005, which also amends ADR-004 rule 6.
 

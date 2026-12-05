@@ -143,10 +143,10 @@ Then it writes the new manifest to `.vegapunk/project.toml.tmp`, gives it the ma
 
 A failure says that the change was made when it was; a failure that does not say so changed nothing:
 
-- **Before the rename,** the manifest is unchanged and the temporary file is removed. If it cannot be removed, the message names it, and the next `config` reports it until it is removed.
+- **Before the rename,** the manifest is unchanged and the temporary file is removed. If it cannot be removed, the message names it, and every later `config` that would write reports it until it is removed. A change already in effect still succeeds.
 - **After the rename,** if `.vegapunk` cannot be flushed to disk or the success line cannot be written, `config` exits with code 3 and adds that the change was made, and, in the first case, that it may not survive a crash.
 
-Running the same command again is then safe: it makes the change, or reports that it is already in effect, once any temporary file the message named is removed. If `config` is killed while writing, by a signal or a file-size limit, the manifest is the old one or the new one, never partial, and the temporary file may remain.
+Running the same command again is always safe: it makes at most the one change asked for. After a failure after the rename, it reports the change in effect. After a refusal, it refuses again until the cause, such as a comment, a hard link, another group, or a temporary file left behind, is removed. If `config` is killed while writing, by a signal or a file-size limit, the manifest is the old one or the new one, never partial, and the temporary file may remain.
 
 `config` takes no lock. Like every command, it assumes that nothing else changes the project directory while it runs, including another `vegapunk config`: two that overlap can lose one change.
 

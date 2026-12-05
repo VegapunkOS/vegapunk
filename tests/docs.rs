@@ -550,7 +550,7 @@ fn s002_doc_01_cli_doc_describes_config_and_exclude() {
         "### `vegapunk config`",
         "**Each excluded directory,** from `--exclude`",
         "`config` checks, in this order",
-        "Running the same command again is then safe",
+        "Running the same command again is always safe",
         "never partial, and the temporary file may remain",
         "`config` takes no lock",
         "| `detection.excluded` |",

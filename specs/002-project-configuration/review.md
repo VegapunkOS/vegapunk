@@ -108,7 +108,7 @@ Every command exited with 0, the manifest returned to its committed bytes, and `
 | AC-013 | `cmd_05_mode_is_kept` (under `umask 022`), `cmd_05_keeps_the_permission_bits` | Pass |
 | AC-014 | `cmd_06_hard_link_and_group_change_are_refused`; its group half ran on macOS | Pass |
 | AC-015 | `cmd_08_failed_directory_sync` (then the same command reports no change), `cmd_08_failing_writer_after_the_change`, and on Linux `cmd_08_full_stdout_keeps_the_change` | Pass on macOS; the Linux test runs in CI |
-| AC-016 | `cmd_08_failure_before_rename`, `cmd_08_failure_before_the_temporary_file_creates_nothing` | Pass |
+| AC-016 | `cmd_08_failure_before_rename` and `cmd_08_failure_before_the_temporary_file_creates_nothing` (the temporary file cannot be created); `cmd_08_failed_write_removes_the_temporary_file` (it is created, the write fails, and it is removed), added after round 1 of the code review | Pass |
 | AC-017 | `s002_prj_02_project_advice`, which then follows the advice | Pass |
 | AC-018 | Sections 5 and 6 | See below |
 
@@ -116,7 +116,7 @@ Every command exited with 0, the manifest returned to its committed bytes, and `
 
 ## 5. Evaluations
 
-**Traceability.** Each of the 24 requirement IDs in `spec.md` has at least one test named after it (a short script, not committed): from 1 test for 002-CMD-01 and 002-CMD-02 to 7 for 002-DET-01 and 002-CMD-08.
+**Traceability.** Each of the 24 requirement IDs in `spec.md` has at least one test named after it (a short script, not committed). At the close-out commit the counts range from 1 (002-CMD-01) to 10 (002-CMD-08), counting tests that run on one platform only.
 
 **Mutation testing.** `cargo mutants` 27.1.0, restricted with `--in-diff` to the lines spec 002 changed in `src/` (`git diff f88ddfa..d39a2f8`), with `-j 2` and the 100,001-file test skipped as for spec 001.
 
@@ -150,3 +150,34 @@ The reviewer reran `scripts/check --offline` (307 tests), the requirement-name a
 | 9 | Nit | `docs/cli.md` omitted that arguments and the current directory come before `init`'s checks; `docs/project.md` said every command recomputes detection. | Fixed in both documents. |
 
 **These fixes were written by the author and have not been re-verified by the reviewer.** `scripts/check --offline` passes with 313 tests on macOS arm64.
+
+## 7. Code review, round 2
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-04 |
+| Reviewer | Codex CLI 0.169.1, as before |
+| Target | Commit `63d399c`: the round-1 fixes |
+
+The reviewer reran `scripts/check --offline` (313 tests), the `cmd_` tests with no skip notices, the traceability and link checks, the dogfooding sequence, and its round-1 probes with a script of its own: access control lists, the file-size limit with `SIGXFSZ` ignored and by default, an immutable temporary file, a failed clean-up, special mode bits, output failures, and a deleted current directory.
+
+| Round-1 item | Round 2 |
+|---|---|
+| 1. Inherited access control lists | Partly fixed: a deny-read list now stops `config` before the rename, with the manifest unchanged and no temporary file left; an inherited read grant still applies, as the documents now say |
+| 2. Killed by `SIGXFSZ` | Accepted with a sound reason |
+| 3. Edit lost when clean-up fails | Partly fixed: the refusal, the edit, and the leftover path now appear together; the retry wording still promised too much (new finding 1) |
+| 4. Special mode bits | Accepted with a sound reason; the inode check catches an in-place rewrite |
+| 5. Whether the change was made | Accepted: four probes match the convention |
+| 6. Sorted suggestions | Accepted: the documents match the output |
+| 7. Clean-up evidence | Partly fixed: AC-016 still cited only tests that stop before creating the file (new finding 2) |
+| 8. Weak tests | Partly fixed: the property and the read-only no-op test now bite; the help test still checks the action usage lines only, as accepted in PC-007 |
+| 9. Order and wording in the documents | Fixed |
+
+No new defect in the production code under the no-concurrent-changes assumption. Deleting the read-back makes the access-list test fail, and removing the clean-up after a failed write makes the failed-write test fail.
+
+| # | Severity | Finding | Disposition |
+|---|---|---|---|
+| 1 | Minor | The recovery text still promised that a rerun recovers once the temporary file is removed; a refusal such as another group, or a persistent deny-read list, repeats. | Fixed: 002-CMD-08, `docs/cli.md`, ADR-005, and plan D-04 now say that a rerun makes at most the one change asked for, reports a change made after the rename as in effect, and repeats a refusal until its cause is removed. |
+| 2 | Minor | AC-016's evidence cited only tests that fail before the temporary file exists, and section 5's test counts were stale. | Fixed in section 4 (AC-016) and section 5 (the counts at close-out). |
+
+**These fixes were written by the author and have not been re-verified by the reviewer.** Plan D-12 of spec 001 allows two rounds; round 2 found no blocker or major issue, so there is no round 3.
