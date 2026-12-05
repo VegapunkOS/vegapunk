@@ -93,6 +93,27 @@ $ vegapunk config set layout single
 No change: layout is already "single"
 ```
 
+### Answer one question at a time
+
+`vegapunk init --interactive` asks only what the files leave open, adapting each question to the answer before it, and then runs the equivalent command, which it prints so that you can repeat it in a script. Without `--interactive`, Vegapunk never asks: agents and scripts are never left waiting for an answer.
+
+```console
+$ vegapunk init --interactive
+Project name [acme]: acme
+Projects were found in more than one directory, and no workspace file declares them:
+     .                       Node.js   package.json
+  1  tests/fixtures/legacy   Rust      tests/fixtures/legacy/Cargo.toml
+Which of these directories are not part of the project, such as examples or test fixtures?
+Suggested by their names: 1
+Numbers separated by spaces, or nothing for none: 1
+Same as: vegapunk init --name='acme' --exclude='tests/fixtures/legacy'
+Created .vegapunk/project.toml
+```
+
+### Let your coding agent do it
+
+[`skills/vegapunk/SKILL.md`](skills/vegapunk/SKILL.md) is an [Agent Skill](https://agentskills.io) that teaches a coding agent to adopt a repository with Vegapunk on your behalf: it reads the directories Vegapunk lists, proposes what to exclude and the layout with its reasons, and records only what you choose, through the same commands. Copy the `skills/vegapunk` directory into the skills directory your agent reads, such as `.claude/skills/` for Claude Code, or point your `AGENTS.md` at the file.
+
 ### What Vegapunk promises
 
 - **It stays in the current directory.** It reads and writes nothing outside it, and never follows a symbolic link out of it.
@@ -157,7 +178,8 @@ Built in small increments, each one a specification with its evidence:
 | 002 | Project Manifest, with technology and layout detection | Done |
 | 003 | Project Configuration: excluded directories and `vegapunk config` | Done |
 | 004 | Repository Discovery: version control, CI, tooling, agent instructions, and documents | In review ([#4](https://github.com/VegapunkOS/vegapunk/pull/4)) |
-| 005–006 | Adaptive Project Inception, Project Doctor | Planned for v0.1 |
+| 005 | Adaptive Project Inception: `vegapunk init --interactive`, suggested exclusions, and an Agent Skill | Implemented; in review |
+| 006 | Project Doctor | Planned for v0.1 |
 
 Engineering standards, specifications and tasks, agent execution, and independent verification follow. The [roadmap](docs/roadmap.md) has every phase and the open research.
 

@@ -251,6 +251,48 @@ fn int_01_full_interview() {
 }
 
 #[test]
+fn s004_doc_01_cli_doc_shows_the_transcript() {
+    let doc = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/cli.md"))
+        .expect("docs/cli.md");
+    let block = doc
+        .split_once("so each prompt is followed directly by what comes next:\n\n```\n")
+        .and_then(|(_, rest)| rest.split_once("```\n"))
+        .map(|(block, _)| block);
+    assert_eq!(block, Some(M_TRANSCRIPT));
+}
+
+#[test]
+fn s004_doc_01_readme_shows_the_interview() {
+    let (_parent, dir) = named_dir("acme");
+    tree(
+        &dir,
+        &[
+            ("package.json", "{\"name\":\"acme\"}\n"),
+            (
+                "tests/fixtures/legacy/Cargo.toml",
+                "[package]\nname = \"legacy\"\n",
+            ),
+        ],
+    );
+    let output = run_with(&dir, &["init", "--interactive"], b"acme\n1\n");
+    assert_eq!(code(output.status), Some(0), "{}", text(&output.stderr));
+    // As a terminal shows it: each answer echoed after its prompt.
+    let shown = text(&output.stderr)
+        .replacen("Project name [acme]: ", "Project name [acme]: acme\n", 1)
+        .replacen(
+            "Numbers separated by spaces, or nothing for none: ",
+            "Numbers separated by spaces, or nothing for none: 1\n",
+            1,
+        );
+    let created = text(&output.stdout);
+    let first = created.lines().next().unwrap_or_default();
+    let session = format!("```console\n$ vegapunk init --interactive\n{shown}{first}\n```\n");
+    let readme = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("README.md"))
+        .expect("README.md");
+    assert!(readme.contains(&session), "README.md lacks:\n{session}");
+}
+
+#[test]
 fn int_05_layout_settled_by_exclusions() {
     let (_parent, dir) = m();
     let output = run_with(&dir, &["init", "--interactive"], b"\n2 3\n");

@@ -10,7 +10,7 @@ If this document and the code disagree, the code is right and this document has 
 
 ## 1. Current implementation
 
-Vegapunk is a single Rust binary, `vegapunk`, with three commands ([cli.md](cli.md)). `vegapunk init` makes the current directory a Vegapunk project by creating its manifest, `.vegapunk/project.toml`. `vegapunk project` reads the manifest and reports what Vegapunk detects in the directory: technologies, components, and whether it is a monorepo, and what it discovers about the repository: version control, CI, test configuration, code-quality tools, agent instructions, and documents ([project.md](project.md)). `vegapunk config` changes one decision in the manifest: the layout, or a directory excluded from detection.
+Vegapunk is a single Rust binary, `vegapunk`, with three commands ([cli.md](cli.md)). `vegapunk init` makes the current directory a Vegapunk project by creating its manifest, `.vegapunk/project.toml`. With `--interactive`, it first asks what detection cannot settle: the name, directories to exclude, and the layout. `vegapunk project` reads the manifest and reports what Vegapunk detects in the directory: technologies, components, and whether it is a monorepo, and what it discovers about the repository: version control, CI, test configuration, code-quality tools, agent instructions, and documents ([project.md](project.md)). `vegapunk config` changes one decision in the manifest: the layout, or a directory excluded from detection.
 
 ### Components
 
@@ -46,6 +46,7 @@ The modules follow a logical ports-and-adapters split inside one package (R10): 
 
 ### Properties
 
+- **Bounded input:** standard input is read only by `vegapunk init --interactive`, in lines of at most 4,096 bytes, at most three answers per question ([ADR-007](adr/007-questions-only-when-asked.md)).
 - **Bounded side effects:** file access only inside the current directory. `vegapunk project` changes nothing; `vegapunk init` creates `.vegapunk/project.toml` and nothing else; `vegapunk config` replaces that file and nothing else ([security.md](security.md#the-managed-repository-boundary)). No network access, no child processes, and no environment variables read.
 - **Deterministic:** the same tree gives the same report and the same manifest bytes, whatever order the filesystem lists entries in. Detection never guesses: when the files do not settle the layout, Vegapunk says so.
 - **No panics on input:** property-based tests run the binary with arbitrary argument vectors, including invalid UTF-8, and with arbitrary manifest bytes.

@@ -644,6 +644,23 @@ mod tests {
     }
 
     #[test]
+    fn s004_doc_01_suggested_names_match_docs() {
+        let doc = include_str!("../docs/project.md");
+        let section = doc
+            .split_once("\n### Suggested exclusions\n")
+            .map(|(_, rest)| rest)
+            .unwrap_or_default();
+        let names: Vec<&str> = section
+            .lines()
+            .find(|line| line.starts_with('`'))
+            .unwrap_or_default()
+            .split(", ")
+            .map(|name| name.trim_matches('`'))
+            .collect();
+        assert_eq!(names, SUGGESTED_NAMES);
+    }
+
+    #[test]
     fn int_04_excludable_directories() {
         let long = format!("tests/{}", "x".repeat(250));
         let components = components(&[

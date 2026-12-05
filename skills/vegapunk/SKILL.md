@@ -26,7 +26,7 @@ vegapunk init
 - **Exit code 0:** the project is adopted. Summarize what Vegapunk found for the user.
 - **Exit code 2, `cannot tell whether this directory is one project or a monorepo`:** Vegapunk found projects in several directories and needs two decisions. Continue below.
 - **Exit code 2, `cannot use '…' as the project name`:** the directory's name breaks the name rules. Ask the user for a name and pass it with `--name`, for example `vegapunk init --name my-project`.
-- **Exit code 3, `.vegapunk already exists`:** the project is already adopted; run `vegapunk project` instead. If the message says an earlier `vegapunk init` was interrupted, tell the user, and remove `.vegapunk` only if they ask you to.
+- **Exit code 3, `.vegapunk already exists`:** the project is already adopted; run `vegapunk project` instead. If `vegapunk project` says that `.vegapunk` has no manifest, an earlier `vegapunk init` was interrupted: tell the user, and remove `.vegapunk` only if they ask you to.
 
 ### When the layout is undecided
 
