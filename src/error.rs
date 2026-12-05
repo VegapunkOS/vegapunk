@@ -85,6 +85,16 @@ pub enum Error {
     },
     /// Something is at the temporary file's path (002-CMD-05).
     StaleTemporary,
+    /// The manifest differs from the form Vegapunk writes (002-CMD-04).
+    NotCanonical,
+    /// A change `config` will not make, with the edit to make by hand
+    /// (002-CMD-04, 002-CMD-06).
+    ByHand {
+        /// Why `config` will not make it.
+        cause: Box<Error>,
+        /// The same change, by hand.
+        edit: String,
+    },
     /// The manifest cannot be replaced without changing its links, owner, or
     /// group (002-CMD-06).
     Unreplaceable(Refusal),
@@ -130,6 +140,8 @@ impl Error {
             | Self::AlreadyExists
             | Self::NoManifest { .. }
             | Self::StaleTemporary
+            | Self::NotCanonical
+            | Self::ByHand { .. }
             | Self::Unreplaceable(_)
             | Self::AfterChange { .. }
             | Self::InvalidManifest(_)
@@ -189,6 +201,13 @@ impl fmt::Display for Error {
                  If an earlier vegapunk command was interrupted, remove it and run the command \
                  again.\n",
             ),
+            Self::NotCanonical => writeln!(
+                f,
+                "error: {} differs from the form vegapunk writes, so vegapunk config will not \
+                 rewrite it\nRewriting it would lose its comments or formatting.",
+                manifest::PATH
+            ),
+            Self::ByHand { cause, edit } => writeln!(f, "{cause}Make the change by hand: {edit}"),
             Self::Unreplaceable(Refusal::Links) => writeln!(
                 f,
                 "error: {} has other hard links, and replacing it would separate them",
@@ -256,9 +275,9 @@ impl std::error::Error for Error {
         match self {
             Self::Usage(error) => Some(error),
             Self::Output(error) | Self::Io { source: error, .. } => Some(error),
-            Self::LeftBehind { cause, .. } | Self::AfterChange { cause, .. } => {
-                Some(cause.as_ref())
-            }
+            Self::LeftBehind { cause, .. }
+            | Self::AfterChange { cause, .. }
+            | Self::ByHand { cause, .. } => Some(cause.as_ref()),
             Self::InvalidName { .. }
             | Self::InvalidExclude { .. }
             | Self::TooLarge { .. }
@@ -266,6 +285,7 @@ impl std::error::Error for Error {
             | Self::AlreadyExists
             | Self::NoManifest { .. }
             | Self::StaleTemporary
+            | Self::NotCanonical
             | Self::Unreplaceable(_)
             | Self::InvalidManifest(_)
             | Self::WrongFileType { .. } => None,

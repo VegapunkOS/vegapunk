@@ -9,7 +9,7 @@ use std::path::Path;
 use crate::detect::{self, Detected};
 use crate::error::Error;
 use crate::files;
-use crate::manifest::{self, Layout, Manifest, NameProblem};
+use crate::manifest::{self, Change, Layout, Manifest, NameProblem};
 use crate::report::{self, Report};
 use crate::text::escape;
 
@@ -168,6 +168,43 @@ pub fn show(root: &Path, json: bool, stdout: &mut dyn Write) -> Result<(), Error
     report::write(stdout, &output)
 }
 
+/// `vegapunk config`: makes one change to the manifest of the current
+/// directory, in the order of checks of 002-CMD-09.
+///
+/// # Errors
+///
+/// A missing or invalid manifest, as for `vegapunk project`; a manifest that
+/// would be too large; [`Error::ByHand`] for a manifest that is not canonical
+/// or cannot be replaced; the errors of [`files::replace_manifest`]; and
+/// [`Error::AfterChange`] if the success line cannot be written.
+pub fn config(root: &Path, change: &Change, stdout: &mut dyn Write) -> Result<(), Error> {
+    let bytes = files::read_manifest(root)?;
+    let current = manifest::parse(&bytes).map_err(Error::InvalidManifest)?;
+    let Some(next) = current.apply(change) else {
+        return report::write(stdout, &format!("No change: {}\n", change.in_effect()));
+    };
+    let contents = within_limit(manifest::render(&next))?;
+    let by_hand = |cause| Error::ByHand {
+        cause: Box::new(cause),
+        edit: change.by_hand(),
+    };
+    if !manifest::is_canonical(&bytes, &current) {
+        return Err(by_hand(Error::NotCanonical));
+    }
+    files::replace_manifest(root, contents.as_bytes()).map_err(|error| match error {
+        Error::Unreplaceable(_) => by_hand(error),
+        other => other,
+    })?;
+    report::write(
+        stdout,
+        &format!("Updated {}: {}\n", manifest::PATH, change.done()),
+    )
+    .map_err(|cause| Error::AfterChange {
+        cause: Box::new(cause),
+        durable: true,
+    })
+}
+
 #[cfg(test)]
 #[allow(clippy::disallowed_methods, clippy::disallowed_types)]
 mod tests {
@@ -193,6 +230,36 @@ mod tests {
         fn flush(&mut self) -> io::Result<()> {
             Ok(())
         }
+    }
+
+    #[test]
+    fn cmd_08_failing_writer_after_the_change() {
+        let dir = tempfile::tempdir().unwrap();
+        init(dir.path(), &named("acme"), &mut Vec::new()).unwrap();
+        let error = config(
+            dir.path(),
+            &Change::SetLayout(Layout::Single),
+            &mut FailsAfter(0),
+        )
+        .unwrap_err();
+        assert!(
+            matches!(error, Error::AfterChange { durable: true, .. }),
+            "{error:?}"
+        );
+        let manifest = fs::read(dir.path().join(".vegapunk/project.toml")).unwrap();
+        assert_eq!(
+            manifest::parse(&manifest).map(|manifest| manifest.layout),
+            Ok(Some(Layout::Single))
+        );
+        // A no-op that cannot report itself changed nothing, so it is an
+        // ordinary output error.
+        let error = config(
+            dir.path(),
+            &Change::SetLayout(Layout::Single),
+            &mut FailsAfter(0),
+        )
+        .unwrap_err();
+        assert!(matches!(error, Error::Output(_)), "{error:?}");
     }
 
     /// Accepts everything, then fails to flush.

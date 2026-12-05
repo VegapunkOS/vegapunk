@@ -48,6 +48,7 @@ Usage: vegapunk [COMMAND]
 Commands:
   init     Make the current directory a Vegapunk project
   project  Show the project in the current directory and what Vegapunk detects
+  config   Change a decision recorded in the project's manifest
 
 Options:
   -h, --help     Print help

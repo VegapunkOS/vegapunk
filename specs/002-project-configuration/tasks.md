@@ -143,16 +143,16 @@ pub fn is_canonical(bytes: &[u8], manifest: &Manifest) -> bool;
 
 ### Task 6 · PC-006 · `vegapunk config`
 
-- **Status:** Not started
+- **Status:** Done. `ByHand` always has the runtime status, rather than its cause's as plan D-09 says: both of its causes are runtime errors, and `Error::status` stays a `const fn`. `cmd_06_check_replaceable`'s black-box companion is `cmd_06_hard_link_and_group_change_are_refused`; its group half ran on macOS, where the user has several groups. The README help transcript changed here, because `tests/docs.rs` pins it.
 - **Depends on:** PC-004, PC-005
 - **Size:** M
 - **Covers:** 002-CMD-01 to 002-CMD-09, 002-CLI-01; AC-004 to AC-010, AC-012 to AC-017 (D-03, D-07, D-09)
 - **Deliverables:** `src/project.rs` (`config`), `src/cli.rs`, `src/error.rs` (`NotCanonical`, `ByHand`), `tests/project.rs`, `tests/cli.rs`.
 
-- [ ] **Step 1: Write the failing black-box tests**, one per acceptance criterion, named after the requirement each proves: `cmd_01_round_trip_of_every_change` (AC-004, every intermediate manifest and `project --json`); `cmd_03_change_in_effect_writes_nothing` (AC-005, bytes and modification time; with a comment; with a file at the temporary path); `cmd_04_non_canonical_is_refused` (AC-006, a comment and an inline table); `cmd_04_missing_final_newline_is_not_canonical`; `cmd_02_manifest_problems` (AC-007); `s002_cli_01_usage_errors` (AC-008, including bare `config`, which prints help and exits 2, and `config add exclude -- -x`); `cmd_09_path_before_manifest` (AC-008's last case); `s002_det_02_exclusions_with_no_effect` (AC-009); `cfg_04_config_size_boundary` (AC-012); `cmd_05_mode_is_kept` (AC-013); `cmd_06_group_change_is_refused` (AC-014, where the user has two groups); `cmd_08_failed_directory_sync` (AC-015, `.vegapunk` mode `0333`; then the same command exits 0 with `No change:`); `cmd_08_full_stdout_keeps_the_change` (AC-015, Linux, `/dev/full`); `cmd_08_failure_before_rename` (AC-016); `s002_prj_02_project_advice` (AC-017); `s002_fs_01_linked_vegapunk_is_refused`; `cmd_07_success_lines`. Unit test in `src/project.rs`: `cmd_08_failing_writer_after_the_change`.
-- [ ] **Step 2: Run** `cargo test --locked`: failures.
-- [ ] **Step 3: Implement** D-03 and D-07: clap subcommands and dispatch, then `project::config`.
-- [ ] **Step 4: Run** the tests and `scripts/check`. **Commit:** `Add vegapunk config`.
+- [x] **Step 1: Write the failing black-box tests**, one per acceptance criterion, named after the requirement each proves: `cmd_01_round_trip_of_every_change` (AC-004, every intermediate manifest and `project --json`); `cmd_03_change_in_effect_writes_nothing` (AC-005, bytes and modification time; with a comment; with a file at the temporary path); `cmd_04_non_canonical_is_refused` (AC-006, a comment and an inline table); `cmd_04_missing_final_newline_is_not_canonical`; `cmd_02_manifest_problems` (AC-007); `s002_cli_01_usage_errors` (AC-008, including bare `config`, which prints help and exits 2, and `config add exclude -- -x`); `cmd_09_path_before_manifest` (AC-008's last case); `s002_det_02_exclusions_with_no_effect` (AC-009); `cfg_04_config_size_boundary` (AC-012); `cmd_05_mode_is_kept` (AC-013); `cmd_06_group_change_is_refused` (AC-014, where the user has two groups); `cmd_08_failed_directory_sync` (AC-015, `.vegapunk` mode `0333`; then the same command exits 0 with `No change:`); `cmd_08_full_stdout_keeps_the_change` (AC-015, Linux, `/dev/full`); `cmd_08_failure_before_rename` (AC-016); `s002_prj_02_project_advice` (AC-017); `s002_fs_01_linked_vegapunk_is_refused`; `cmd_07_success_lines`. Unit test in `src/project.rs`: `cmd_08_failing_writer_after_the_change`.
+- [x] **Step 2: Run** `cargo test --locked`: failures.
+- [x] **Step 3: Implement** D-03 and D-07: clap subcommands and dispatch, then `project::config`.
+- [x] **Step 4: Run** the tests and `scripts/check`. **Commit:** `Add vegapunk config`.
 
 **Done when:** every acceptance criterion from AC-004 to AC-017 has a passing test, and `scripts/check` passes.
 
