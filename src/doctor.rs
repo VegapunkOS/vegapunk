@@ -105,7 +105,6 @@ impl ManifestState {
 }
 
 /// Everything the checks judge.
-#[derive(Debug)]
 pub struct Input<'a> {
     /// What reading the manifest gave.
     pub manifest: &'a ManifestState,
@@ -119,16 +118,53 @@ pub struct Input<'a> {
     pub met_exclusions: &'a [RelPath],
     /// Each gap, worded as the project report words it.
     pub gap_lines: &'a [String],
+    /// The regular files the walk took as project markers, which tells an
+    /// unreadable root file from an unreadable directory of the same name.
+    pub marker_files: &'a [RelPath],
+    /// Whether the directory's name can be the project name (001-INI-02).
+    pub default_name_valid: bool,
+    /// Whether excluding this directory could ever change what the walk
+    /// sees: one it would enter, or a directory marker of discovery.
+    pub can_have_effect: &'a dyn Fn(&RelPath) -> bool,
 }
 
-/// Where a repository check looks (005-CHK-06).
-#[derive(Debug, Clone, Copy)]
-enum Places {
-    /// These directories only.
-    In(&'static [&'static str]),
-    /// Anywhere the walk goes.
-    Anywhere,
+impl std::fmt::Debug for Input<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Input")
+            .field("manifest", self.manifest)
+            .field("temporary", self.temporary)
+            .finish_non_exhaustive()
+    }
 }
+
+/// Where a check looks (005-CHK-06): anywhere the walk goes outside hidden
+/// directories, and these directories.
+#[derive(Debug, Clone, Copy)]
+struct Places {
+    anywhere: bool,
+    directories: &'static [&'static str],
+}
+
+const VERSION_CONTROL: Places = Places {
+    anywhere: false,
+    directories: &["."],
+};
+const README: Places = Places {
+    anywhere: false,
+    directories: &[".", ".github", "docs"],
+};
+const LICENSE: Places = Places {
+    anywhere: false,
+    directories: &["."],
+};
+const CI: Places = Places {
+    anywhere: false,
+    directories: &[".", ".github/workflows", ".circleci", ".buildkite"],
+};
+const AGENT_INSTRUCTIONS: Places = Places {
+    anywhere: true,
+    directories: &[".claude", ".cursor", ".github"],
+};
 
 /// How many evidence paths a message shows before it counts the rest.
 const SHOWN_EVIDENCE: usize = 3;
@@ -149,36 +185,44 @@ pub fn checks(input: &Input<'_>) -> Vec<Check> {
             input,
             ("readme", "README"),
             |finding| finding.category == Category::Documents && finding.name == "README",
-            Places::In(&[".", ".github", "docs"]),
+            README,
             "none found in the project directory, .github, or docs",
-            "Add a README that says what the project is and how to use it.",
+            &[
+                "Add a README that says what the project is and how to use it, unless it is \
+               documented elsewhere, such as at the root of a larger repository.",
+            ],
         ),
         presence(
             input,
             ("license", "License"),
             |finding| finding.category == Category::Documents && finding.name == "License",
-            Places::In(&["."]),
+            LICENSE,
             "none found in the project directory",
-            "Add a license file, such as LICENSE, unless the license is stated elsewhere.",
+            &["Add a license file, such as LICENSE, unless the license is stated elsewhere."],
         ),
         presence(
             input,
             ("ci", "CI"),
             |finding| finding.category == Category::Ci,
-            Places::In(&[".", ".github/workflows", ".circleci", ".buildkite"]),
+            CI,
             "none found in the project directory, .github/workflows, .circleci, or .buildkite",
-            "Add CI configuration, such as .github/workflows/ci.yml, unless CI is configured \
-             outside the repository.",
+            &[
+                "Add CI configuration, such as .github/workflows/ci.yml, unless CI is configured \
+               outside the repository.",
+            ],
         ),
         presence(
             input,
             ("agent_instructions", "Agent instructions"),
             |finding| finding.category == Category::AgentInstructions,
-            Places::Anywhere,
-            "none found",
-            "Add an AGENTS.md that tells coding agents how to build, test, and change the \
-             project. The Vegapunk Agent Skill, skills/vegapunk/SKILL.md in the Vegapunk \
-             repository, teaches them to use Vegapunk.",
+            AGENT_INSTRUCTIONS,
+            "none found in the project's directories, .claude, .cursor, or .github",
+            &[
+                "Add an AGENTS.md that tells coding agents how to build, test, and change the \
+               project, unless no coding agent works on it. The Vegapunk Agent Skill, \
+               skills/vegapunk/SKILL.md in the Vegapunk repository, teaches them to use \
+               Vegapunk.",
+            ],
         ),
     ]
 }
@@ -204,11 +248,31 @@ const NO_VALID_MANIFEST: &str = "no valid manifest";
 fn manifest(input: &Input<'_>) -> Check {
     const ID: (&str, &str) = ("manifest", "Manifest");
     match input.manifest {
-        ManifestState::Valid { .. } => {
-            check(ID, Status::Ok, format!("valid, schema {SCHEMA}"), &[])
+        ManifestState::Valid { .. } => Check {
+            evidence: vec![RelPath::from_bytes(PATH.as_bytes().to_vec())],
+            ..check(ID, Status::Ok, format!("valid, schema {SCHEMA}"), &[])
+        },
+        ManifestState::Missing { message, advice } => {
+            let mut advice = advice.clone();
+            if !input.default_name_valid {
+                advice.push(
+                    "The directory's name cannot be the project name: give one with \
+                     --name=<name>."
+                        .to_owned(),
+                );
+            }
+            if matches!(input.detection.layout, Detected::Ambiguous(_)) {
+                advice.push(
+                    "The layout is undecided: give it to vegapunk init too (see the Layout check)."
+                        .to_owned(),
+                );
+            }
+            Check {
+                advice,
+                ..check(ID, Status::Problem, message.as_str(), &[])
+            }
         }
-        ManifestState::Missing { message, advice }
-        | ManifestState::Interrupted { message, advice } => Check {
+        ManifestState::Interrupted { message, advice } => Check {
             advice: advice.clone(),
             ..check(ID, Status::Problem, message.as_str(), &[])
         },
@@ -241,17 +305,25 @@ fn manifest_form(input: &Input<'_>) -> Check {
     }
 }
 
+const TEMPORARY_PATH: &str = ".vegapunk/project.toml.tmp";
+
 fn temporary(input: &Input<'_>) -> Check {
     const ID: (&str, &str) = ("temporary", "Temporary file");
     match input.temporary {
         Temporary::Absent => check(ID, Status::Ok, "nothing at .vegapunk/project.toml.tmp", &[]),
-        Temporary::Present => check(
-            ID,
-            Status::Problem,
-            "something is at .vegapunk/project.toml.tmp, so vegapunk config refuses to change \
-             the manifest",
-            &["If an earlier vegapunk command was interrupted and none is running, remove it."],
-        ),
+        Temporary::Present => Check {
+            evidence: vec![RelPath::from_bytes(TEMPORARY_PATH.as_bytes().to_vec())],
+            ..check(
+                ID,
+                Status::Problem,
+                "something is at .vegapunk/project.toml.tmp, so vegapunk config refuses to \
+                 change the manifest",
+                &[
+                    "If an earlier vegapunk command was interrupted and none is running, remove \
+                   it.",
+                ],
+            )
+        },
         Temporary::Unchecked(reason) => check(
             ID,
             Status::Unknown,
@@ -261,8 +333,8 @@ fn temporary(input: &Input<'_>) -> Check {
     }
 }
 
-/// The layout detection settled, with its evidence.
-fn detected(detection: &Detection) -> Option<Layout> {
+/// The layout detection settled.
+const fn detected(detection: &Detection) -> Option<Layout> {
     match detection.layout {
         Detected::Single => Some(Layout::Single),
         Detected::Monorepo => Some(Layout::Monorepo),
@@ -287,42 +359,52 @@ fn layout(input: &Input<'_>) -> Check {
     let evidence = &input.detection.evidence;
     match (detected(input.detection), input.detection.layout) {
         (Some(layout), _) => Check {
-            evidence: evidence.clone(),
+            evidence: sorted(evidence.clone()),
             ..check(
                 ID,
                 Status::Ok,
-                format!("{}, detected from {}", layout.as_str(), list(evidence)),
+                format!("{}, detected from {}", layout.as_str(), shortened(evidence)),
                 &[],
             )
         },
         (None, Detected::Ambiguous(reason)) => {
             let message = format!("undecided: {}", reason.describe());
-            let advice: &[&str] = match input.manifest {
+            let mut advice: Vec<&str> = Vec::new();
+            match input.manifest {
                 ManifestState::Valid {
                     canonical: true, ..
-                } => &[
-                    "To decide, run one of:",
-                    "  vegapunk config set layout monorepo",
-                    "  vegapunk config set layout single",
-                    "Or exclude directories that are not part of the project:",
-                    "  vegapunk config add exclude <directory>",
-                ],
-                ManifestState::Valid { .. } => &[
+                } => {
+                    if *input.temporary == Temporary::Present {
+                        advice.push(
+                            "First remove .vegapunk/project.toml.tmp (see the Temporary file \
+                             check).",
+                        );
+                    }
+                    advice.extend([
+                        "To decide, run one of:",
+                        "  vegapunk config set layout monorepo",
+                        "  vegapunk config set layout single",
+                        "Or exclude directories that are not part of the project:",
+                        "  vegapunk config add exclude -- <directory>",
+                        "If vegapunk config refuses, it prints the edit to make by hand.",
+                    ]);
+                }
+                ManifestState::Valid { .. } => advice.push(
                     "Add layout = \"monorepo\" or layout = \"single\" under [project] in \
                      .vegapunk/project.toml, or exclude directories under [detection].",
-                ],
-                ManifestState::Missing { .. } => &[
+                ),
+                ManifestState::Missing { .. } => advice.extend([
                     "To decide, run one of:",
                     "  vegapunk init --layout monorepo",
                     "  vegapunk init --layout single",
                     "Or exclude directories that are not part of the project:",
-                    "  vegapunk init --exclude <directory>",
-                ],
-                ManifestState::Interrupted { .. } | ManifestState::Broken { .. } => {
-                    &["Fix the manifest first (see the Manifest check); then decide the layout."]
-                }
-            };
-            check(ID, Status::Problem, message, advice)
+                    "  vegapunk init --exclude=<directory>",
+                ]),
+                ManifestState::Interrupted { .. } | ManifestState::Broken { .. } => advice.push(
+                    "Fix the manifest first (see the Manifest check); then decide the layout.",
+                ),
+            }
+            check(ID, Status::Problem, message, &advice)
         }
         (None, _) => check(
             ID,
@@ -335,7 +417,7 @@ fn layout(input: &Input<'_>) -> Check {
 
 fn layout_agreement(input: &Input<'_>) -> Check {
     const ID: (&str, &str) = ("layout_agreement", "Recorded layout");
-    let Some((manifest, _)) = input.manifest.valid() else {
+    let Some((manifest, canonical)) = input.manifest.valid() else {
         return check(ID, Status::Unknown, NO_VALID_MANIFEST, &[]);
     };
     let Some(recorded) = manifest.layout else {
@@ -345,19 +427,26 @@ fn layout_agreement(input: &Input<'_>) -> Check {
         None => check(ID, Status::Ok, "detection does not settle it", &[]),
         Some(found) if found == recorded => check(ID, Status::Ok, "agrees with detection", &[]),
         Some(found) => {
-            let evidence = input.detection.evidence.clone();
             let message = format!(
                 "{} is recorded, but detection finds {} from {}",
                 recorded.as_str(),
                 found.as_str(),
-                list(&evidence)
+                shortened(&input.detection.evidence)
             );
-            let advice = format!(
-                "If the recorded layout is wrong, run: vegapunk config set layout {}",
-                found.as_str()
-            );
+            let advice = if canonical {
+                format!(
+                    "If the recorded layout is wrong, run: vegapunk config set layout {}",
+                    found.as_str()
+                )
+            } else {
+                format!(
+                    "If the recorded layout is wrong, change layout under [project] in \
+                     .vegapunk/project.toml to \"{}\".",
+                    found.as_str()
+                )
+            };
             Check {
-                evidence,
+                evidence: sorted(input.detection.evidence.clone()),
                 ..check(ID, Status::Warning, message, &[advice.as_str()])
             }
         }
@@ -370,32 +459,37 @@ fn detection(input: &Input<'_>) -> Check {
         return check(ID, Status::Ok, "complete", &[]);
     }
     let mut advice = input.gap_lines.to_vec();
-    advice.push(
-        "A gap can hide projects and findings. Make the directory readable, or exclude it if \
-         it is not part of the project."
-            .to_owned(),
-    );
+    let gaps = &input.detection.gaps;
+    if gaps.iter().any(|gap| !at_a_file(input, gap)) {
+        advice.push(
+            "A gap at a directory can hide projects and findings. Make an unreadable directory \
+             readable, or exclude a directory that is not part of the project."
+                .to_owned(),
+        );
+    }
+    if gaps.iter().any(|gap| at_a_file(input, gap)) {
+        advice.push(
+            "A root file that is too large, unreadable, or not valid can hide a workspace \
+             declaration: fix the file. Excluding applies to directories only."
+                .to_owned(),
+        );
+    }
     Check {
         advice,
-        evidence: input
-            .detection
-            .gaps
-            .iter()
-            .map(|gap| gap.path.clone())
-            .collect(),
+        evidence: sorted(gaps.iter().map(|gap| gap.path.clone()).collect()),
         ..check(ID, Status::Warning, "incomplete", &[])
     }
 }
 
 fn exclusions(input: &Input<'_>) -> Check {
     const ID: (&str, &str) = ("exclusions", "Excluded directories");
-    let Some((manifest, _)) = input.manifest.valid() else {
+    let Some((manifest, canonical)) = input.manifest.valid() else {
         return check(ID, Status::Unknown, NO_VALID_MANIFEST, &[]);
     };
     if manifest.exclude.is_empty() {
         return check(ID, Status::Ok, "none", &[]);
     }
-    let without: Vec<&String> = manifest
+    let without: Vec<RelPath> = manifest
         .exclude
         .iter()
         .filter(|path| {
@@ -404,6 +498,7 @@ fn exclusions(input: &Input<'_>) -> Check {
                 .iter()
                 .any(|met| met.as_bytes() == path.as_bytes())
         })
+        .map(|path| RelPath::from_bytes(path.as_bytes().to_vec()))
         .collect();
     if without.is_empty() {
         let message = match manifest.exclude.len() {
@@ -412,37 +507,47 @@ fn exclusions(input: &Input<'_>) -> Check {
         };
         return check(ID, Status::Ok, message, &[]);
     }
-    let evidence: Vec<RelPath> = without
+    // One that could matter, in a directory a gap could hide, may simply
+    // not have been met.
+    let hidden: Vec<RelPath> = without
         .iter()
-        .map(|path| RelPath::from_bytes(path.as_bytes().to_vec()))
-        .collect();
-    let hidden: Vec<&RelPath> = evidence
-        .iter()
-        .filter(|path| input.detection.gaps.iter().any(|gap| hides(gap, path)))
+        .filter(|path| {
+            (input.can_have_effect)(path)
+                && input
+                    .detection
+                    .gaps
+                    .iter()
+                    .any(|gap| hides_directory(input, gap, &path.parent()))
+        })
+        .cloned()
         .collect();
     if !hidden.is_empty() {
-        let paths: Vec<String> = hidden.iter().map(|path| quote(&path.display())).collect();
         return Check {
-            evidence: hidden.into_iter().cloned().collect(),
+            evidence: hidden.clone(),
             ..check(
                 ID,
                 Status::Unknown,
-                format!("{} may be hidden by a detection gap", paths.join(", ")),
+                format!("{} may be hidden by a detection gap", quoted_list(&hidden)),
                 &[],
             )
         };
     }
-    let paths: Vec<String> = without.iter().map(|path| quote(path)).collect();
+    let remove = if canonical {
+        "Remove one with: vegapunk config remove exclude -- <directory>"
+    } else {
+        "Remove them from exclude under [detection] in .vegapunk/project.toml."
+    };
     Check {
-        evidence,
+        evidence: without.clone(),
         ..check(
             ID,
             Status::Warning,
-            format!("no effect: {}", paths.join(", ")),
+            format!("no effect: {}", quoted_list(&without)),
             &[
                 "Detection never meets these where excluding them would change anything: they \
-               do not exist, are not directories, or are inside a directory it skips or \
-               excludes. Remove one with: vegapunk config remove exclude <directory>",
+                 do not exist, are not directories, or are inside a directory it skips or \
+                 excludes.",
+                remove,
             ],
         )
     }
@@ -459,10 +564,13 @@ fn version_control(input: &Input<'_>) -> Check {
         return absent(
             input,
             ID,
-            Places::In(&["."]),
+            VERSION_CONTROL,
             "none found in the project directory",
-            "Put the project under version control, such as Git. If it is inside a larger \
-             repository, this is expected: Vegapunk does not look above the project directory.",
+            &[
+                "Put the project under version control, such as Git. If it is inside a larger \
+               repository, this is expected: Vegapunk does not look above the project \
+               directory.",
+            ],
         );
     }
     let unverified = found
@@ -491,7 +599,7 @@ fn presence(
     belongs: impl Fn(&Finding) -> bool,
     places: Places,
     looked: &str,
-    advice: &str,
+    advice: &[&str],
 ) -> Check {
     let found: Vec<&Finding> = input
         .findings
@@ -508,39 +616,66 @@ fn presence(
 }
 
 /// A check for something discovery did not see: a warning, or unknown when a
-/// gap could hide it (005-CHK-06).
+/// gap could hide it (005-CHK-06). The advice names excluded directories
+/// among the places looked at, where nothing is seen.
 fn absent(
     input: &Input<'_>,
     id: (&'static str, &'static str),
     places: Places,
     looked: &str,
-    advice: &str,
+    advice: &[&str],
 ) -> Check {
-    let hidden = input.detection.gaps.iter().any(|gap| match places {
-        Places::Anywhere => hides_anything(gap),
-        Places::In(directories) => directories
-            .iter()
-            .any(|place| hides(gap, &RelPath::from_bytes(place.as_bytes().to_vec()))),
+    let hidden = input.detection.gaps.iter().any(|gap| {
+        stopped_the_walk(gap)
+            || (!at_a_file(input, gap)
+                && ((places.anywhere && !gap.path.has_hidden_component())
+                    || places.directories.iter().any(|place| {
+                        hides_directory(input, gap, &RelPath::from_bytes(place.as_bytes().to_vec()))
+                    })))
     });
     if hidden {
-        check(
+        return check(
             id,
             Status::Unknown,
             format!("{looked}, but a detection gap could hide one"),
             &[],
-        )
-    } else {
-        check(id, Status::Warning, looked, &[advice])
+        );
+    }
+    let mut advice: Vec<String> = advice.iter().map(|line| (*line).to_owned()).collect();
+    let excluded: Vec<RelPath> = input
+        .manifest
+        .valid()
+        .map(|(manifest, _)| manifest.exclude.as_slice())
+        .unwrap_or_default()
+        .iter()
+        .map(|path| RelPath::from_bytes(path.as_bytes().to_vec()))
+        .filter(|path| {
+            places.directories.iter().any(|place| {
+                let place = RelPath::from_bytes(place.as_bytes().to_vec());
+                !path.is_root() && within(&place, path)
+            })
+        })
+        .collect();
+    if !excluded.is_empty() {
+        advice.push(format!(
+            "Detection does not look in excluded directories: {}.",
+            quoted_list(&excluded)
+        ));
+    }
+    Check {
+        advice,
+        ..check(id, Status::Warning, looked, &[])
     }
 }
 
 /// Whether a gap names a file, which hides no directory (005-CHK-06).
-fn at_a_file(gap: &Gap) -> bool {
+fn at_a_file(input: &Input<'_>, gap: &Gap) -> bool {
     match gap.kind {
         GapKind::TooLarge | GapKind::Unparsable => true,
-        GapKind::Unreadable => {
-            gap.path.as_bytes() == b"Cargo.toml" || gap.path.as_bytes() == b"package.json"
-        }
+        GapKind::Unreadable => input
+            .marker_files
+            .iter()
+            .any(|file| file.as_bytes() == gap.path.as_bytes()),
         GapKind::EntryLimit => false,
     }
 }
@@ -550,35 +685,25 @@ fn stopped_the_walk(gap: &Gap) -> bool {
     gap.kind == GapKind::EntryLimit && !gap.path.has_hidden_component()
 }
 
-/// Whether a gap could hide something anywhere.
-fn hides_anything(gap: &Gap) -> bool {
-    !at_a_file(gap)
+/// Whether a gap could hide what is in `directory`.
+fn hides_directory(input: &Input<'_>, gap: &Gap, directory: &RelPath) -> bool {
+    stopped_the_walk(gap) || (!at_a_file(input, gap) && within(directory, &gap.path))
 }
 
-/// Whether a gap could hide what is at `place`, or below it.
-fn hides(gap: &Gap, place: &RelPath) -> bool {
-    if stopped_the_walk(gap) {
-        return true;
-    }
-    if at_a_file(gap) {
-        return false;
-    }
-    let directory = gap.path.as_bytes();
-    let place = place.as_bytes();
-    gap.path.is_root()
-        || place == directory
-        || place
-            .strip_prefix(directory)
+/// Whether `path` is `directory` or below it.
+fn within(path: &RelPath, directory: &RelPath) -> bool {
+    let (path, directory_bytes) = (path.as_bytes(), directory.as_bytes());
+    directory.is_root()
+        || path == directory_bytes
+        || path
+            .strip_prefix(directory_bytes)
             .is_some_and(|rest| rest.first() == Some(&b'/'))
 }
 
-/// Findings as `<name> (<evidence>)`, separated by `, `.
+/// Findings as `<names>: <paths>`, with at most three paths in all.
 fn describe(found: &[&Finding]) -> String {
-    found
-        .iter()
-        .map(|finding| format!("{} ({})", name(finding), shortened(&finding.evidence)))
-        .collect::<Vec<_>>()
-        .join(", ")
+    let names: Vec<String> = found.iter().map(|finding| name(finding)).collect();
+    format!("{}: {}", names.join(", "), shortened(&evidence_of(found)))
 }
 
 /// A finding's name; Git's says its head, as in the project report.
@@ -594,36 +719,47 @@ fn name(finding: &Finding) -> String {
 
 /// Every evidence path of these findings, sorted and each once.
 fn evidence_of(found: &[&Finding]) -> Vec<RelPath> {
-    let mut evidence: Vec<RelPath> = found
-        .iter()
-        .flat_map(|finding| finding.evidence.iter().cloned())
-        .collect();
-    evidence.sort();
-    evidence.dedup();
-    evidence
+    sorted(
+        found
+            .iter()
+            .flat_map(|finding| finding.evidence.iter().cloned())
+            .collect(),
+    )
 }
 
-/// Up to three paths, then a count, as in the project report.
+fn sorted(mut paths: Vec<RelPath>) -> Vec<RelPath> {
+    paths.sort();
+    paths.dedup();
+    paths
+}
+
+/// Up to three paths, then a count, as in the project report (005-RPT-01).
 fn shortened(paths: &[RelPath]) -> String {
     let shown: Vec<String> = paths
         .iter()
         .take(SHOWN_EVIDENCE)
         .map(RelPath::display)
         .collect();
-    let rest = paths.len().saturating_sub(SHOWN_EVIDENCE);
+    with_count(&shown, paths.len())
+}
+
+/// Up to three paths in double quotes, then a count.
+fn quoted_list(paths: &[RelPath]) -> String {
+    let shown: Vec<String> = paths
+        .iter()
+        .take(SHOWN_EVIDENCE)
+        .map(|path| quote(&path.display()))
+        .collect();
+    with_count(&shown, paths.len())
+}
+
+fn with_count(shown: &[String], total: usize) -> String {
+    let rest = total.saturating_sub(SHOWN_EVIDENCE);
     if rest == 0 {
         shown.join(", ")
     } else {
         format!("{} (+{rest} more)", shown.join(", "))
     }
-}
-
-fn list(paths: &[RelPath]) -> String {
-    paths
-        .iter()
-        .map(RelPath::display)
-        .collect::<Vec<_>>()
-        .join(", ")
 }
 
 /// `text` in double quotes, with `"` and `\` escaped by a backslash.
@@ -712,6 +848,9 @@ mod tests {
         findings: Vec<Finding>,
         met: Vec<RelPath>,
         gap_lines: Vec<String>,
+        files: Vec<RelPath>,
+        default_name_valid: bool,
+        effect: fn(&RelPath) -> bool,
     }
 
     impl Case {
@@ -723,6 +862,9 @@ mod tests {
                 findings: healthy(),
                 met: Vec::new(),
                 gap_lines: Vec::new(),
+                files: vec![path("Cargo.toml")],
+                default_name_valid: true,
+                effect: |_| true,
             }
         }
 
@@ -734,6 +876,9 @@ mod tests {
                 findings: &self.findings,
                 met_exclusions: &self.met,
                 gap_lines: &self.gap_lines,
+                marker_files: &self.files,
+                default_name_valid: self.default_name_valid,
+                can_have_effect: &self.effect,
             })
         }
 
@@ -920,6 +1065,10 @@ mod tests {
             status_and_message(&Case::healthy().check("layout")),
             (Status::Ok, "single, detected from Cargo.toml")
         );
+        assert_eq!(
+            Case::healthy().check("layout").evidence,
+            [path("Cargo.toml")]
+        );
         let none = Case {
             detection: detection(&[], &[]),
             ..Case::healthy()
@@ -948,7 +1097,8 @@ mod tests {
                 "  vegapunk config set layout monorepo",
                 "  vegapunk config set layout single",
                 "Or exclude directories that are not part of the project:",
-                "  vegapunk config add exclude <directory>",
+                "  vegapunk config add exclude -- <directory>",
+                "If vegapunk config refuses, it prints the edit to make by hand.",
             ]
         );
         let missing = Case {
@@ -965,7 +1115,7 @@ mod tests {
                 "  vegapunk init --layout monorepo",
                 "  vegapunk init --layout single",
                 "Or exclude directories that are not part of the project:",
-                "  vegapunk init --exclude <directory>",
+                "  vegapunk init --exclude=<directory>",
             ]
         );
         let broken = Case {
@@ -1053,8 +1203,8 @@ mod tests {
             check.advice,
             [
                 "could not read: secret",
-                "A gap can hide projects and findings. Make the directory readable, or exclude \
-                 it if it is not part of the project.",
+                "A gap at a directory can hide projects and findings. Make an unreadable \
+                 directory readable, or exclude a directory that is not part of the project.",
             ]
         );
     }
@@ -1106,6 +1256,7 @@ mod tests {
                 "\"secret/x\" may be hidden by a detection gap"
             )
         );
+        assert_eq!(hidden.check("exclusions").evidence, [path("secret/x")]);
     }
 
     #[test]
@@ -1119,11 +1270,11 @@ mod tests {
         assert_eq!(
             messages,
             [
-                "Git, branch main (.git)",
-                "README (README.md)",
-                "License (LICENSE)",
-                "GitHub Actions (.github/workflows/ci.yml)",
-                "AGENTS.md (AGENTS.md)",
+                "Git, branch main: .git",
+                "README: README.md",
+                "License: LICENSE",
+                "GitHub Actions: .github/workflows/ci.yml",
+                "AGENTS.md: AGENTS.md",
             ]
         );
         let empty = Case {
@@ -1160,7 +1311,11 @@ mod tests {
                     "none found in the project directory, .github/workflows, .circleci, or \
                      .buildkite"
                 ),
-                ("agent_instructions", Status::Warning, "none found"),
+                (
+                    "agent_instructions",
+                    Status::Warning,
+                    "none found in the project's directories, .claude, .cursor, or .github"
+                ),
             ]
         );
         assert!(checks.iter().skip(7).all(|check| !check.advice.is_empty()));
@@ -1181,7 +1336,7 @@ mod tests {
         let check = case.check("version_control");
         assert_eq!(
             status_and_message(&check),
-            (Status::Warning, "Git, head unknown (.git)")
+            (Status::Warning, "Git, head unknown: .git")
         );
         assert!(
             check
@@ -1200,7 +1355,7 @@ mod tests {
         };
         assert_eq!(
             status_and_message(&both.check("version_control")),
-            (Status::Ok, "Git, detached HEAD (.git), Jujutsu (.jj)")
+            (Status::Ok, "Git, detached HEAD, Jujutsu: .git, .jj")
         );
         let unknown = Case {
             findings: vec![git(GitHead::Unknown), jujutsu],
@@ -1209,7 +1364,7 @@ mod tests {
         let check = unknown.check("version_control");
         assert_eq!(
             status_and_message(&check),
-            (Status::Warning, "Git, head unknown (.git), Jujutsu (.jj)")
+            (Status::Warning, "Git, head unknown, Jujutsu: .git, .jj")
         );
         assert_eq!(check.evidence, [path(".git"), path(".jj")]);
     }
@@ -1227,7 +1382,7 @@ mod tests {
         let check = case.check("license");
         assert_eq!(
             check.message,
-            "License (LICENSE, LICENSE-APACHE, LICENSE-MIT (+1 more))"
+            "License: LICENSE, LICENSE-APACHE, LICENSE-MIT (+1 more)"
         );
         assert_eq!(check.evidence.len(), 4);
     }
@@ -1275,6 +1430,7 @@ mod tests {
                 ("agent_instructions", Status::Unknown),
             ]
         );
+        // A full `.github/workflows` can hide CI, but no agent instructions.
         assert_eq!(
             statuses(&[(GapKind::EntryLimit, ".github/workflows")]),
             [
@@ -1282,6 +1438,16 @@ mod tests {
                 ("readme", Status::Warning),
                 ("license", Status::Warning),
                 ("ci", Status::Unknown),
+                ("agent_instructions", Status::Warning),
+            ]
+        );
+        assert_eq!(
+            statuses(&[(GapKind::Unreadable, ".claude")]),
+            [
+                ("version_control", Status::Warning),
+                ("readme", Status::Warning),
+                ("license", Status::Warning),
+                ("ci", Status::Warning),
                 ("agent_instructions", Status::Unknown),
             ]
         );
@@ -1308,6 +1474,172 @@ mod tests {
                 .iter()
                 .skip(7)
                 .all(|check| check.status == Status::Ok)
+        );
+    }
+
+    #[test]
+    fn chk_06_an_unreadable_directory_named_like_a_root_file_is_a_directory() {
+        let case = |files: Vec<RelPath>| Case {
+            findings: Vec::new(),
+            detection: detection(&[], &[(GapKind::Unreadable, "Cargo.toml")]),
+            files,
+            ..Case::healthy()
+        };
+        assert_eq!(
+            case(vec![path("Cargo.toml")])
+                .check("agent_instructions")
+                .status,
+            Status::Warning
+        );
+        assert_eq!(
+            case(Vec::new()).check("agent_instructions").status,
+            Status::Unknown
+        );
+    }
+
+    #[test]
+    fn chk_04_an_exclusion_that_cannot_matter_is_never_hidden() {
+        let case = Case {
+            manifest: valid(None, &[".github/workflows/no-effect"], true),
+            detection: detection(
+                &["Cargo.toml"],
+                &[(GapKind::EntryLimit, ".github/workflows")],
+            ),
+            effect: |path| !path.has_hidden_component(),
+            ..Case::healthy()
+        };
+        assert_eq!(case.check("exclusions").status, Status::Warning);
+    }
+
+    #[test]
+    fn chk_03_advice_follows_the_manifest() {
+        let non_canonical = Case {
+            manifest: valid(Some(Layout::Monorepo), &["missing"], false),
+            ..Case::healthy()
+        };
+        assert_eq!(
+            non_canonical.check("layout_agreement").advice,
+            [
+                "If the recorded layout is wrong, change layout under [project] in \
+                 .vegapunk/project.toml to \"single\"."
+            ]
+        );
+        assert_eq!(
+            non_canonical
+                .check("exclusions")
+                .advice
+                .get(1)
+                .map(String::as_str),
+            Some("Remove them from exclude under [detection] in .vegapunk/project.toml.")
+        );
+        let canonical = Case {
+            manifest: valid(None, &["missing"], true),
+            ..Case::healthy()
+        };
+        assert_eq!(
+            canonical
+                .check("exclusions")
+                .advice
+                .get(1)
+                .map(String::as_str),
+            Some("Remove one with: vegapunk config remove exclude -- <directory>")
+        );
+        let blocked = Case {
+            temporary: Temporary::Present,
+            detection: detection(&["a/Cargo.toml", "b/go.mod"], &[]),
+            ..Case::healthy()
+        };
+        assert_eq!(
+            blocked.check("layout").advice.first().map(String::as_str),
+            Some("First remove .vegapunk/project.toml.tmp (see the Temporary file check).")
+        );
+    }
+
+    #[test]
+    fn chk_01_missing_manifest_advice() {
+        let case = Case {
+            manifest: ManifestState::Missing {
+                message: String::new(),
+                advice: vec!["Run vegapunk init to create one.".to_owned()],
+            },
+            detection: detection(&["a/Cargo.toml", "b/go.mod"], &[]),
+            default_name_valid: false,
+            ..Case::healthy()
+        };
+        assert_eq!(
+            case.check("manifest").advice,
+            [
+                "Run vegapunk init to create one.",
+                "The directory's name cannot be the project name: give one with --name=<name>.",
+                "The layout is undecided: give it to vegapunk init too (see the Layout check).",
+            ]
+        );
+    }
+
+    #[test]
+    fn chk_04_detection_advice_by_gap_kind() {
+        let case = Case {
+            detection: detection(&["Cargo.toml"], &[(GapKind::Unparsable, "Cargo.toml")]),
+            gap_lines: vec!["could not parse: Cargo.toml".to_owned()],
+            ..Case::healthy()
+        };
+        assert_eq!(
+            case.check("detection").advice,
+            [
+                "could not parse: Cargo.toml",
+                "A root file that is too large, unreadable, or not valid can hide a workspace \
+                 declaration: fix the file. Excluding applies to directories only.",
+            ]
+        );
+        let both = Case {
+            detection: detection(
+                &["Cargo.toml"],
+                &[
+                    (GapKind::Unreadable, "z"),
+                    (GapKind::Unparsable, "Cargo.toml"),
+                ],
+            ),
+            ..Case::healthy()
+        };
+        let check = both.check("detection");
+        assert_eq!(check.advice.len(), 2);
+        assert_eq!(check.evidence, [path("Cargo.toml"), path("z")]);
+    }
+
+    #[test]
+    fn chk_05_advice_names_excluded_places() {
+        let case = Case {
+            manifest: valid(None, &[".github"], true),
+            findings: Vec::new(),
+            ..Case::healthy()
+        };
+        let check = case.check("ci");
+        assert_eq!(
+            check.advice.last().map(String::as_str),
+            Some("Detection does not look in excluded directories: \".github\".")
+        );
+        assert!(
+            !case
+                .check("license")
+                .advice
+                .iter()
+                .any(|line| line.contains("excluded"))
+        );
+    }
+
+    #[test]
+    fn chk_02_evidence() {
+        let case = Case {
+            temporary: Temporary::Present,
+            ..Case::healthy()
+        };
+        assert_eq!(
+            case.check("temporary").evidence,
+            [path(".vegapunk/project.toml.tmp")]
+        );
+        assert_eq!(
+            Case::healthy().check("manifest").evidence,
+            [path(".vegapunk/project.toml")]
         );
     }
 }

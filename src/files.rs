@@ -697,6 +697,12 @@ fn excluded(exclude: &[String], path: &RelPath) -> bool {
         .is_ok()
 }
 
+/// Whether the walk would enter the directory at `path` (005-DET-01).
+#[must_use]
+pub fn entered(path: &RelPath) -> bool {
+    enter(path, path.file_name())
+}
+
 /// Whether the walk enters the directory at `path`, named `name`: a listed
 /// hidden directory, or a directory with no hidden component whose name is
 /// not skipped (001-DET-01, 003-DIS-05).
@@ -1078,6 +1084,14 @@ mod tests {
         // `.github` is entered, `.jj` is evidence, `tests/fixtures` is
         // entered; the rest would never have been entered.
         assert_eq!(met(&listing), [".github", ".jj", "tests/fixtures"]);
+        // What the walk saw otherwise, stated independently of the walk.
+        assert_eq!(markers(&listing), ["Cargo.toml"]);
+        let discovered: Vec<String> = listing
+            .discovered
+            .iter()
+            .map(|(path, _)| path.display())
+            .collect();
+        assert!(discovered.is_empty(), "{discovered:?}");
         // Nothing else changes.
         let mut plain = walk(dir.path(), &LARGE, &exclude).unwrap();
         plain.excluded.clear();
@@ -1116,6 +1130,26 @@ mod tests {
             within_five_seconds(move || temporary(&root)),
             Temporary::Present
         );
+    }
+
+    #[test]
+    fn chk_02_temporary_that_cannot_be_checked() {
+        if !permissions_apply() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let vegapunk = dir.path().join(".vegapunk");
+        fs::create_dir(&vegapunk).unwrap();
+        fs::set_permissions(&vegapunk, fs::Permissions::from_mode(0o600)).unwrap();
+        let inside = temporary(dir.path());
+        fs::set_permissions(&vegapunk, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(matches!(inside, Temporary::Unchecked(_)), "{inside:?}");
+        let project = dir.path().join("project");
+        fs::create_dir(&project).unwrap();
+        fs::set_permissions(&project, fs::Permissions::from_mode(0o600)).unwrap();
+        let outside = temporary(&project);
+        fs::set_permissions(&project, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(matches!(outside, Temporary::Unchecked(_)), "{outside:?}");
     }
 
     #[test]

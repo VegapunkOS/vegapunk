@@ -151,7 +151,7 @@ Options:
 
 `doctor` says whether Vegapunk can work with the project in the current directory as it is, and what is worth looking at, with advice for each ([Spec 005](../specs/005-project-doctor/spec.md)). It reads what `vegapunk project` reads, and checks whether anything is at `.vegapunk/project.toml.tmp`, without opening it and only inside a `.vegapunk` that is a directory. It creates, changes, and deletes nothing.
 
-**Exit code 0 certifies three things:** the manifest is valid, the layout is decided, by the manifest or by detection, and no interrupted Vegapunk command left anything behind. A check of one of them that fails is a `problem`, and `doctor` exits with code 1. Every other check is advice: a `warning` never changes the exit code, and neither does `unknown`, used when a check cannot be judged because the manifest is not valid or a detection gap could hide what it looks for. A missing or broken manifest is not an error of the command: it is reported, and the other checks still run, with no excluded directories. `doctor` fails with exit code 3, with the message `vegapunk project` gives, when the manifest cannot be read for another reason, when the project directory cannot be read or listed, and when the report cannot be written; a reader that closes standard output early still gets exit code 0.
+**Exit code 0, with the report written in full, certifies three things:** the manifest is valid, the layout is decided, by the manifest or by detection, and no interrupted Vegapunk command left anything behind. A check of one of them that fails is a `problem`, and `doctor` exits with code 1. Every other check is advice: a `warning` never changes the exit code, and neither does `unknown`, used when a check cannot be judged because the manifest is not valid or a detection gap could hide what it looks for. A missing or broken manifest is not an error of the command: it is reported, and the other checks still run, with no excluded directories. `doctor` fails with exit code 3, with the message `vegapunk project` gives, when the manifest cannot be read for another reason, when the project directory cannot be read or listed, and when the report cannot be written; a reader that closes standard output early still gets exit code 0.
 
 The checks, in order:
 
@@ -168,9 +168,9 @@ The checks, in order:
 | `readme` | README | A README is found at the root, in `.github`, or in `docs`. | `warning`: none. |
 | `license` | License | A license file is found at the root. | `warning`: none. |
 | `ci` | CI | CI configuration is found at the places [repository discovery](project.md#ci) knows. | `warning`: none. |
-| `agent_instructions` | Agent instructions | Instructions for coding agents are found. | `warning`: none; the advice names `AGENTS.md`. |
+| `agent_instructions` | Agent instructions | Instructions for coding agents are found, anywhere the walk goes or in `.claude`, `.cursor`, or `.github`. | `warning`: none; the advice names `AGENTS.md`. |
 
-The repository checks report what discovery saw, by name, at the places its tables give; they do not read the files, and they say when an absence is expected, such as a project inside a larger repository, a license stated elsewhere, or CI configured outside the repository. A check that reports an absence is `unknown` instead when a gap could hide what it looks for: a gap from the walk's entry limit hides everything, and any other gap at a directory hides what lies in or below it. Whether a project must have CI, a license, or anything else depends on what it is, which capability profiles will decide. Test configuration, code-quality tools, and other documents are not judged.
+The repository checks report what discovery saw, by name, at the places its tables give; they do not read the files, and they say when an absence is expected, such as a project inside a larger repository, a license stated elsewhere, or CI configured outside the repository. A check that reports an absence is `unknown` instead when a gap could hide what it looks for: a gap from the walk's entry limit hides everything; a gap at another directory hides what lies in or below it, where the check looks; a gap at a file, such as an unparsable `Cargo.toml`, hides nothing it looks for. Whether a project must have CI, a license, or anything else depends on what it is, which capability profiles will decide. Test configuration, code-quality tools, and other documents are not judged.
 
 The text report starts with `Project:   ` and the name, or `Project:   no valid manifest`, then one row per check: the status, the title, and the message, with the advice indented below. A message shows up to three evidence paths, then a count, as in `(+2 more)`. The last line counts problems, warnings, and unknowns, such as `Result: 1 problem, 2 warnings`, or says `Result: no problems`. In this repository, on its `main` branch:
 
@@ -185,16 +185,16 @@ Checks:
   ok        Recorded layout        no layout is recorded
   ok        Detection              complete
   ok        Excluded directories   none
-  ok        Version control        Git, branch main (.git)
-  ok        README                 README (README.md)
-  ok        License                License (LICENSE)
-  ok        CI                     GitHub Actions (.github/workflows/ci.yml)
-  ok        Agent instructions     AGENTS.md (AGENTS.md), Claude Code (CLAUDE.md)
+  ok        Version control        Git, branch main: .git
+  ok        README                 README: README.md
+  ok        License                License: LICENSE
+  ok        CI                     GitHub Actions: .github/workflows/ci.yml
+  ok        Agent instructions     AGENTS.md, Claude Code: AGENTS.md, CLAUDE.md
 
 Result: no problems
 ```
 
-The JSON report is one object, indented with two spaces, followed by a newline, with every key always present, in this order: `version` (`0`, its own format version, which follows the [compatibility policy](project.md#compatibility)); `project`, an object with `name`, a string or `null` without a valid manifest; `checks`, each `{ "id", "title", "status", "message", "advice", "evidence" }` in the order above, where `status` is `ok`, `warning`, `problem`, or `unknown`, `advice` is an array of lines, empty when there is none, and `evidence` lists every path the check rests on, sorted; and `summary`, with the counts `problems`, `warnings`, and `unknown`. Strings hold the original text: JSON escapes it, and writes DEL, the C1 control characters, and bidirectional formatting characters as `\uXXXX`, so the raw output holds none of them, while the text report escapes them as diagnostics do.
+The JSON report is one object, indented with two spaces, followed by a newline, with every key always present, in this order: `version` (`0`, its own format version, which follows the [compatibility policy](project.md#compatibility)); `project`, an object with `name`, a string or `null` without a valid manifest; `checks`, each `{ "id", "title", "status", "message", "advice", "evidence" }` in the order above, where `status` is `ok`, `warning`, `problem`, or `unknown`, `advice` is an array of lines, empty when there is none, and `evidence` lists every path the check rests on, sorted; and `summary`, with the counts `problems`, `warnings`, and `unknown`. Strings hold the original text, except the message of a broken manifest, which is the diagnostic `vegapunk project` prints and is already escaped: JSON escapes it, and writes DEL, the C1 control characters, and bidirectional formatting characters as `\uXXXX`, so the raw output holds none of them, while the text report escapes them as diagnostics do. A message names what was found and shows at most three of its paths, then a count, in both reports; `evidence` lists them all.
 
 ### `vegapunk config`
 

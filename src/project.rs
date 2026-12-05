@@ -6,7 +6,7 @@ use std::ffi::{OsStr, OsString};
 use std::io::Write;
 use std::path::Path;
 
-use crate::detect::{self, Detected};
+use crate::detect::{self, Detected, RelPath};
 use crate::discover;
 use crate::doctor::{self, ManifestState};
 use crate::error::Error;
@@ -363,6 +363,13 @@ pub fn doctor(root: &Path, json: bool, stdout: &mut dyn Write) -> Result<Outcome
         findings: &findings,
         met_exclusions: &listing.excluded,
         gap_lines: &gap_lines,
+        marker_files: &listing.markers,
+        default_name_valid: project_name(root, None).is_ok(),
+        can_have_effect: &|path: &RelPath| {
+            files::entered(path)
+                || discover::marker(&path.parent(), path.file_name(), discover::Entry::Directory)
+                    .is_some()
+        },
     });
     let name = match &state {
         ManifestState::Valid { manifest, .. } => Some(manifest.name.as_str()),

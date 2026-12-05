@@ -108,12 +108,12 @@ Checks:
   ok        Recorded layout        no layout is recorded
   ok        Detection              complete
   ok        Excluded directories   1 excluded, with an effect
-  ok        Version control        Git, branch main (.git)
-  ok        README                 README (README.md)
-  ok        License                License (LICENSE)
-  ok        CI                     GitHub Actions (.github/workflows/ci.yml)
-  warning   Agent instructions     none found
-                                   Add an AGENTS.md that tells coding agents how to build, test, and change the project. The Vegapunk Agent Skill, skills/vegapunk/SKILL.md in the Vegapunk repository, teaches them to use Vegapunk.
+  ok        Version control        Git, branch main: .git
+  ok        README                 README: README.md
+  ok        License                License: LICENSE
+  ok        CI                     GitHub Actions: .github/workflows/ci.yml
+  warning   Agent instructions     none found in the project's directories, .claude, .cursor, or .github
+                                   Add an AGENTS.md that tells coding agents how to build, test, and change the project, unless no coding agent works on it. The Vegapunk Agent Skill, skills/vegapunk/SKILL.md in the Vegapunk repository, teaches them to use Vegapunk.
 
 Result: 1 warning
 ```

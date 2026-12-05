@@ -172,17 +172,23 @@ fn check(report: &Value, id: &str) -> Value {
         .unwrap_or(Value::Null)
 }
 
-/// Every file and directory below `dir`, sorted.
-fn snapshot(dir: &Path) -> Vec<String> {
+/// Every entry below `dir`, with its type and, for a file, its bytes, sorted.
+fn snapshot(dir: &Path) -> Vec<(String, String, Vec<u8>)> {
     let mut found = Vec::new();
     let mut pending = vec![dir.to_path_buf()];
     while let Some(current) = pending.pop() {
         for entry in fs::read_dir(&current).expect("listable") {
             let path = entry.expect("an entry").path();
-            found.push(path.display().to_string());
-            if path.is_dir() && !path.is_symlink() {
-                pending.push(path);
-            }
+            let kind = fs::symlink_metadata(&path).expect("metadata").file_type();
+            let (label, bytes) = if kind.is_dir() {
+                pending.push(path.clone());
+                ("directory", Vec::new())
+            } else if kind.is_file() {
+                ("file", fs::read(&path).expect("readable"))
+            } else {
+                ("other", Vec::new())
+            };
+            found.push((path.display().to_string(), label.to_owned(), bytes));
         }
     }
     found.sort();
@@ -259,7 +265,7 @@ fn dr_01_healthy_project() {
     assert!(report.ends_with("\nResult: no problems\n"), "{report}");
     assert_eq!(
         message_of(&report, "Version control"),
-        "Git, branch main (.git)"
+        "Git, branch main: .git"
     );
 
     let output = run_in(&dir, &["doctor", "--json"]);
@@ -530,8 +536,19 @@ fn chk_04_exclusions_without_effect() {
     assert_eq!(status_of(&report, "Excluded directories"), "warning");
     assert_eq!(
         message_of(&report, "Excluded directories"),
-        "no effect: \".vscode\", \"Cargo.toml\", \"missing\", \"node_modules\", \
-         \"node_modules/x\""
+        "no effect: \".vscode\", \"Cargo.toml\", \"missing\" (+2 more)"
+    );
+    let value: Value =
+        serde_json::from_slice(&run_in(&dir, &["doctor", "--json"]).stdout).expect("JSON");
+    assert_eq!(
+        at(&check(&value, "exclusions"), "/evidence"),
+        serde_json::json!([
+            ".vscode",
+            "Cargo.toml",
+            "missing",
+            "node_modules",
+            "node_modules/x"
+        ])
     );
 }
 
@@ -554,7 +571,10 @@ fn chk_05_missing_basics() {
             "CI",
             "none found in the project directory, .github/workflows, .circleci, or .buildkite",
         ),
-        ("Agent instructions", "none found"),
+        (
+            "Agent instructions",
+            "none found in the project's directories, .claude, .cursor, or .github",
+        ),
     ] {
         assert_eq!(status_of(&report, title), "warning", "{title}");
         assert_eq!(message_of(&report, title), message, "{title}");
@@ -567,7 +587,7 @@ fn chk_05_missing_basics() {
     assert_eq!(status_of(&report, "Version control"), "warning");
     assert_eq!(
         message_of(&report, "Version control"),
-        "Git, head unknown (.git), Jujutsu (.jj)"
+        "Git, head unknown, Jujutsu: .git, .jj"
     );
     assert!(report.contains("could not be verified"), "{report}");
 }
@@ -588,11 +608,11 @@ fn rpt_03_hostile_names() {
     let report = text(&output.stdout);
     assert_eq!(
         message_of(&report, "README"),
-        "README (README.m\\td, README.md)"
+        "README: README.m\\td, README.md"
     );
     assert_eq!(
         message_of(&report, "License"),
-        "License (LICENSE, LICENSE-APACHE, LICENSE-MIT (+1 more))"
+        "License: LICENSE, LICENSE-APACHE, LICENSE-MIT (+1 more)"
     );
     assert!(!report.contains('\t') && !report.contains('\u{202e}'));
 

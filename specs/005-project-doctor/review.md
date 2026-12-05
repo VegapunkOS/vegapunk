@@ -33,3 +33,36 @@ The author compared `docs/cli.md`, `docs/project.md`, `docs/security.md`, `docs/
 - **Checked by reading.** What exit code 0 certifies, each check's statuses and the places of the repository checks, the hiding rule for gaps, both report formats, and the failure cases, against `doctor.rs`, `project::doctor`, and `report.rs`; `docs/security.md` section 1 against `files::temporary`.
 - **Found and fixed.** The sample report in `docs/cli.md` shows `Git, branch main`, which is true only on that branch; it now says so. While testing, before this audit: the title column was 21 characters, one short of `Excluded directories`, so it is now as wide as the longest title and three spaces; and the one-exclusion message read "1 excluded, all with an effect", now "1 excluded, with an effect".
 - **Corrected in the spec while testing.** AC-007 now records the layout, because an incomplete detection never settles it (001-DET-04), so its doctor run would otherwise have a layout problem; AC-012's failing write uses `/dev/full` on Linux and a failing writer in a unit test, because a standard output opened read-only discards writes silently, the known limitation of `docs/cli.md`.
+
+## 3. Dogfooding (AC-015)
+
+`vegapunk doctor` in this repository, at the documentation commit and again after the round-1 fixes: exit 0, every check `ok`, `Result: no problems`. The sample in `docs/cli.md` is that output, with the branch shown as `main`.
+
+## 4. Evaluations
+
+**Mutation testing.** `cargo mutants` 27.1.0, restricted with `--in-diff` to the lines this spec changed in `src/` (`git diff 86863e2...HEAD`), with `-j 1` for want of disk space and the 100,001-file test skipped as before.
+
+- **A first attempt** stopped at the baseline: `int_06_diagnostics_survive_few_descriptors` (Spec 004) failed inside cargo-mutants, whose children inherit open descriptors, so a process limited to four could not start. The test now skips itself when `vegapunk --version` cannot run under the same limit (commit `b8a0d1c`, on goal 005's branch, merged here).
+- **Run 1** (commit `3e612a8`): 137 mutants, 107 caught, 25 unviable, 5 missed. The `evidence` of the `layout`, `detection`, and `exclusions` checks was never asserted, and `files::temporary` could report "not found" for an error it cannot classify; both are now tested (`chk_04_detection_advice_by_gap_kind`, the `layout` and `exclusions` evidence assertions, `chk_02_temporary_that_cannot_be_checked`).
+
+## 5. Code review, round 1
+
+**Reviewer:** OpenAI Codex (`codex exec`, workspace-write sandbox on a private clone), at commit `716f5b4`, asked for correctness against every requirement and criterion, the quality of the judgments and of the advice (trying each piece of advice), safety, regressions of Specs 001 to 004, test strength, and documentation accuracy. It ran `cargo test --locked` (483 tests), `scripts/check --offline`, and probes, and found no regression in 25 comparisons of `init`, interactive `init`, `project`, and `config` against the base. **Verdict:** REVISE, with 3 major and 10 minor findings.
+
+| # | Severity | Finding | Disposition |
+|---|---|---|---|
+| 1 | Major | A gap was taken to be at a file from its name, so an unreadable directory named `Cargo.toml` or `package.json` hid nothing. | Fixed: an unreadable gap is at a file only when the walk took that path as a project marker, which only a regular file can be (`chk_06_an_unreadable_directory_named_like_a_root_file_is_a_directory`). |
+| 2 | Major | A gap at a hidden directory, such as a full `.github/workflows`, made agent instructions and an exclusion below it unknown, although neither can be there. | Fixed: each check's places include the hidden directories its markers use, and a gap at a hidden directory hides only those at or below it; an exclusion is unknown only when it could ever have had an effect (`chk_06_gaps_hide_only_their_places`, `chk_04_an_exclusion_that_cannot_matter_is_never_hidden`). |
+| 3 | Major | The advice of the recorded-layout and exclusions checks named `config` commands that a manifest not in the form Vegapunk writes refuses. | Fixed: such a manifest gets the edit by hand (`chk_03_advice_follows_the_manifest`). |
+| 4 | Minor | The layout advice named `config` while a temporary file blocked it, and the example commands broke on a path starting with `-`. | Fixed: a present temporary file comes first; the advice says `config` prints the edit by hand if it refuses for another reason, such as hard links; `config` commands put the path after `--`, and `init` takes `--exclude=<directory>`. |
+| 5 | Minor | The missing-manifest advice, plain `vegapunk init`, fails when the directory's name is not valid or the layout is undecided. | Fixed: the advice adds `--name=<name>` and the layout when needed (`chk_01_missing_manifest_advice`). |
+| 6 | Minor | The detection advice was the same for files and directories, and the CI advice suggested a place an exclusion hides. | Fixed: the advice depends on whether a gap is at a directory or at a file, and an absence names the excluded directories among the places looked at (`chk_04_detection_advice_by_gap_kind`, `chk_05_advice_names_excluded_places`). |
+| 7 | Minor | The agent-instructions warning did not say where discovery looked, and the README and agent-instructions advice did not say when absence is expected. | Fixed, and AC-009's test asserts the new message. |
+| 8 | Minor | The three-path limit applied per finding, not per check, and not to layouts and exclusions. | Fixed: a message names what was found and shows at most three paths in all; the JSON message is the same, and `evidence` lists every path. |
+| 9 | Minor | Evidence omitted the temporary file and the manifest, and the detection check's evidence was in gap order. | Fixed (`chk_02_evidence`, `chk_04_detection_advice_by_gap_kind`). |
+| 10 | Minor | A broken manifest's message reaches JSON already escaped, as `vegapunk project` prints it. | Accepted and documented in 005-RPT-03 and `docs/cli.md`: that message is the existing diagnostic, whose quoting and escaping bound what a hostile manifest can put in it; carrying the raw parts through would change `vegapunk project`'s errors for little gain. |
+| 11 | Minor | AC-001's snapshot compared names only, and the walk's test compared the walk with itself. | Fixed: the snapshot compares entry types and file bytes, and the walk's test states the markers and findings it expects. |
+| 12 | Minor | `docs/security.md` promised exit 3 for an oversized manifest for every command, and the certification of exit 0 did not mention a closed output. | Fixed in both documents. |
+| 13 | Minor | The close-out evidence was missing at the reviewed commit. | Recorded in sections 3 and 4; CI follows the push. |
+
+The fixes were written test first, and `scripts/check --offline` passes after them.
