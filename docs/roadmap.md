@@ -14,7 +14,7 @@ Each goal produces one specification under `specs/`. Spec numbers start at 000, 
 |---|---|---|---|
 | 001 | [000](../specs/000-foundation/spec.md) | Foundation | Done; awaiting merge ([#1](https://github.com/VegapunkOS/vegapunk/pull/1)) |
 | 002 | [001](../specs/001-project-manifest/spec.md) | Project Manifest, with technology and layout detection | Done; awaiting merge ([#2](https://github.com/VegapunkOS/vegapunk/pull/2)) |
-| 003 | 002 | Project Configuration | Planned |
+| 003 | [002](../specs/002-project-configuration/spec.md) | Project Configuration: excluded directories and `vegapunk config` | Implemented; in review |
 | 004 | 003 | Repository Discovery | Planned |
 | 005 | 004 | Adaptive Project Inception | Planned |
 | 006 | 005 | Project Doctor | Planned |
@@ -61,6 +61,7 @@ Phases group the increments by capability. Component IDs, such as INC-01, are re
   - INC-10 legacy adoption.
 - **Definition of done:** Vegapunk can initialize an empty project and adopt an existing one. It identifies what it knows and what it does not, preserves the user's decisions, and does not modify source code without authorization.
 - **Scope of goal 002 (maintainer, 2026-12-04):** the Project Manifest increment also detects the technologies and the layout of an existing repository, from file names and workspace declarations, which is the first slice of INC-02 and INC-07. When the files do not settle the layout, Vegapunk asks through the exact command that answers it, never through an interactive prompt. Goal 004 (Repository Discovery) keeps the deeper discovery: CI, tests, conventions, and architecture.
+- **Scope of goal 003 (decided under the maintainer's delegation, 2026-12-04):** the Project Configuration increment records the decisions detection cannot make: directories excluded from detection, in the manifest's `detection.exclude`, and a `vegapunk config` command that changes the layout and the exclusions safely ([ADR-005](adr/005-manifest-updates.md)). Profiles, policies, and per-user settings stay with later goals.
 
 ### Phase 02 · Engineering Standards
 

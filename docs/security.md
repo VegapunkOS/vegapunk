@@ -10,6 +10,7 @@ The `vegapunk` binary reads its command-line arguments and writes to standard ou
 
 - `vegapunk project` and `vegapunk init` list the names of the entries below the current directory, without following symbolic links, and read at most three files: `.vegapunk/project.toml`, and the root `Cargo.toml` and `package.json`.
 - `vegapunk init` creates the directory `.vegapunk` and the file `.vegapunk/project.toml`, and nothing else.
+- Since [Spec 002](../specs/002-project-configuration/spec.md), `vegapunk config` replaces `.vegapunk/project.toml`, and no other file, through a temporary file `.vegapunk/project.toml.tmp` that it creates and renames. It reads the manifest but no other file.
 
 It does not:
 
@@ -18,7 +19,7 @@ It does not:
 - start processes,
 - read environment variables or credentials.
 
-Tests check that commands leave the directory unchanged, except for what `init` creates. Clippy rejects the standard library's network sockets, name resolution, and `std::process::Command`, and the standard library's file access everywhere except `src/files.rs`. The dependency policy blocks networking and async-runtime crates. The lint covers the file-access entry points listed in `clippy.toml`; review covers the rest.
+Tests check that commands leave the directory unchanged, except for what `init` creates and the manifest `config` replaces. Clippy rejects the standard library's network sockets, name resolution, and `std::process::Command`, and the standard library's file access everywhere except `src/files.rs`. The dependency policy blocks networking and async-runtime crates. The lint covers the file-access entry points listed in `clippy.toml`; review covers the rest.
 
 ## 2. Assets
 
@@ -55,17 +56,17 @@ Tests check that commands leave the directory unchanged, except for what `init` 
 
 ### The managed-repository boundary
 
-Spec 001 meets the filesystem rules of section 5 as follows:
+Specs 001 and 002 meet the filesystem rules of section 5 as follows:
 
 | Rule | Control |
 |---|---|
 | Operate only inside the project's root | Every path is built from the current directory and names returned by listing it. Symbolic links are never followed during detection, and a `.vegapunk` or manifest that is a symbolic link is refused. |
-| Never delete or overwrite user files | `init` refuses to start if anything named `.vegapunk` exists. It creates the manifest in a directory it has just created, and its clean-up removes only the files it created and then the directory with a non-recursive removal. `src/files.rs` never calls `remove_dir_all`, `File::create`, or `std::fs::write`. |
-| Write through a temporary file and an atomic rename | The manifest is written to `.vegapunk/project.toml.tmp`, flushed, renamed, and both directories are flushed. |
+| Never delete or overwrite user files | `init` refuses to start if anything named `.vegapunk` exists. It creates the manifest in a directory it has just created, and its clean-up removes only the files it created and then the directory with a non-recursive removal. `config` replaces only the manifest, only on an explicit command, and only when the manifest is canonical, so nothing a person wrote in it is lost ([ADR-005](adr/005-manifest-updates.md)). It leaves anything at its temporary path alone, and its clean-up removes only the temporary file it created. The replacement keeps the manifest's permission bits, set before any byte is written, and a manifest with other hard links, or with another owner or group, is refused, so a rename cannot separate links or change ownership. Access control lists and extended attributes are not kept. `src/files.rs` never calls `remove_dir_all`, `File::create`, or `std::fs::write`. |
+| Write through a temporary file and an atomic rename | The manifest is written to `.vegapunk/project.toml.tmp`, flushed, renamed, and both directories are flushed. `config` does the same, flushing `.vegapunk`, and never writes a manifest larger than Vegapunk reads. |
 | Limit how much is read | At most 100,000 directory entries, 64 KiB from the manifest, and 1 MiB from a root `Cargo.toml` or `package.json`. Each read takes one entry or byte more, to tell that a limit was passed. A limit makes detection incomplete; it never fails a command. Diagnostics quote at most 100 characters of any key or value and are at most 300 characters long. |
 | Treat file contents and names as untrusted | Only regular files are opened, checked before opening and again on the open file, so a FIFO cannot block Vegapunk. Control characters in names and contents are escaped in text output, and diagnostics never reproduce lines of a file. Nothing read is executed or passed to another program. |
 
-**Assumption: no concurrent changes.** These controls assume that no other process changes the project directory while a command runs. Vegapunk runs with the user's permissions in the user's repository, so a process that can change the directory in between Vegapunk's checks and its operations can already change the repository directly. Vegapunk still checks file types on the files it opens and never removes recursively, which limits the worst case to the two entries `init` names. Defending against such a process would take anchored, no-follow operations through a dependency such as `rustix`; revisit this if Vegapunk ever runs on directories that other users can write.
+**Assumption: no concurrent changes.** These controls assume that no other process changes the project directory while a command runs, including a second Vegapunk command: two `config` commands that overlap can lose one change. Vegapunk runs with the user's permissions in the user's repository, so a process that can change the directory in between Vegapunk's checks and its operations can already change the repository directly. Vegapunk still checks file types on the files it opens and never removes recursively, which limits the worst case to the two entries `init` names and the manifest `config` replaces. Defending against such a process would take anchored, no-follow operations through a dependency such as `rustix`; revisit this if Vegapunk ever runs on directories that other users can write.
 
 ## 5. Rules for future capabilities
 

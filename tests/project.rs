@@ -1838,3 +1838,86 @@ fn cmd_07_success_lines_quote_paths() {
     );
     assert!(text(&run_in(&dir, &["project"]).stdout).contains("\nExcluded:  \"a\\\"b, c\"\n"));
 }
+
+#[test]
+fn cmd_09_order_of_config_checks() {
+    let limit = vegapunk::manifest::MAX_BYTES;
+    // Too large comes before the form: a comment keeps the manifest readable.
+    let (_parent, dir) = named_dir("acme");
+    // 252 long paths: 127 bytes under the limit.
+    let mut paths = paths_for_size(limit);
+    paths.pop();
+    let canonical = vegapunk::manifest::render(&vegapunk::manifest::Manifest {
+        name: "acme".to_owned(),
+        layout: None,
+        exclude: paths,
+    });
+    tree(&dir, &[(MANIFEST_PATH, &format!("{canonical}# c\n"))]);
+    let output = run_in(&dir, &["config", "add", "exclude", &"y".repeat(250)]);
+    assert_eq!(output.status.code(), Some(2), "{}", text(&output.stderr));
+    assert!(text(&output.stderr).starts_with("error: the manifest would be "));
+    // The form comes before links.
+    let (_parent, dir) = initialized();
+    let manifest = dir.join(MANIFEST_PATH);
+    fs::write(&manifest, format!("{}# c\n", manifest_of(&dir))).unwrap();
+    fs::hard_link(&manifest, dir.join("alias.toml")).unwrap();
+    let output = run_in(&dir, &["config", "set", "layout", "single"]);
+    assert_runtime_error(&output);
+    assert!(
+        text(&output.stderr).contains("differs from the form"),
+        "{}",
+        text(&output.stderr)
+    );
+    // Links come before the temporary file.
+    let (_parent, dir) = initialized();
+    fs::hard_link(dir.join(MANIFEST_PATH), dir.join("alias.toml")).unwrap();
+    tree(&dir, &[(TEMPORARY, "x")]);
+    let output = run_in(&dir, &["config", "set", "layout", "single"]);
+    assert_runtime_error(&output);
+    assert!(
+        text(&output.stderr).starts_with("error: .vegapunk/project.toml has other hard links"),
+        "{}",
+        text(&output.stderr)
+    );
+    assert_eq!(fs::read(dir.join(TEMPORARY)).unwrap(), b"x");
+}
+
+#[test]
+fn s002_ini_03_size_before_existing_vegapunk() {
+    let (_parent, dir) = named_dir("acme");
+    tree(&dir, &[(".vegapunk/keep", "")]);
+    let mut args = vec!["init".to_owned()];
+    args.extend(
+        paths_for_size(vegapunk::manifest::MAX_BYTES + 1)
+            .into_iter()
+            .map(|path| format!("--exclude={path}")),
+    );
+    let output = run_in(&dir, &args.iter().map(String::as_str).collect::<Vec<_>>());
+    assert_eq!(output.status.code(), Some(2));
+    assert!(text(&output.stderr).starts_with("error: the manifest would be "));
+}
+
+#[test]
+fn s002_det_02_root_declaration_still_counts() {
+    let (_parent, dir) = named_dir("acme");
+    tree(
+        &dir,
+        &[
+            ("Cargo.toml", "[workspace]\nmembers = [\"a\", \"b\"]\n"),
+            ("a/Cargo.toml", "[package]\n"),
+            ("b/Cargo.toml", "[package]\n"),
+        ],
+    );
+    assert_success(&run_in(&dir, &["init"]));
+    assert!(text(&run_in(&dir, &["project"]).stdout).contains("\nLayout:    monorepo, detected"));
+    assert_success(&run_in(&dir, &["config", "add", "exclude", "a"]));
+    assert_success(&run_in(&dir, &["config", "add", "exclude", "b"]));
+    let stdout = text(&run_in(&dir, &["project"]).stdout);
+    assert!(
+        stdout.contains(
+            "\nLayout:    undecided: a workspace file is present, but projects were found in \
+             fewer than two directories\n"
+        ),
+        "{stdout}"
+    );
+}

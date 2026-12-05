@@ -20,14 +20,14 @@ Instructions for coding agents working on Vegapunk. This file is an entry point.
 | `src/main.rs` | Process boundary only. Put no logic here. |
 | `src/lib.rs` | Library root: declares the modules |
 | `src/cli.rs` | Argument parsing and dispatch |
-| `src/project.rs` | What `vegapunk init` and `vegapunk project` do |
+| `src/project.rs` | What `vegapunk init`, `vegapunk project`, and `vegapunk config` do |
 | `src/manifest.rs`, `src/detect.rs` | The manifest and the detection rules. No I/O. |
 | `src/files.rs` | The only module that touches the filesystem. `clippy.toml` bans the standard library's file functions elsewhere, and a test keeps processes and networking out of this module. |
 | `src/report.rs`, `src/text.rs` | The text and JSON reports, and escaping of untrusted text |
 | `src/error.rs` | `Error` and `Status`, the only place exit codes are defined |
 | `clippy.toml`, `deny.toml` | Lint configuration, forbidden types, and dependency policy |
 | `tests/cli.rs` | Black-box tests of the binary's arguments and output |
-| `tests/project.rs` | Black-box tests of `init` and `project` in temporary directories |
+| `tests/project.rs` | Black-box tests of `init`, `project`, and `config` in temporary directories |
 | `tests/docs.rs` | Checks that the documents match the code and the binary they describe |
 | `tests/supply_chain.rs` | Dependency checks that `cargo-deny` does not make |
 | `specs/NNN-slug/` | One increment: `spec.md` (what), `plan.md` (how), `tasks.md`, `review.md` |

@@ -133,17 +133,17 @@ pub fn is_canonical(bytes: &[u8], manifest: &Manifest) -> bool;
 - **Depends on:** PC-001
 - **Size:** M
 - **Covers:** 002-CMD-05, 002-CMD-06, 002-CMD-08 (before and at the rename), 002-PRJ-03, 002-FS-01 (D-04)
-- **Deliverables:** `src/files.rs` (`replace_manifest`, `check_replaceable`, `Ids`, `Refusal`), `src/error.rs` (`StaleTemporary`, `Unreplaceable`, `AfterChange`, `NoManifest { directory }`).
+- **Deliverables:** `src/files.rs` (`replace_manifest`, `check_owner`, `Owner`, `Refusal`), `src/error.rs` (`StaleTemporary`, `Unreplaceable`, `AfterChange`, `NoManifest { directory }`).
 
-- [x] **Step 1: Write the failing tests** in `src/files.rs`: `cmd_06_check_replaceable` (links, owner, group, and each combination); `cmd_05_replaces_atomically` (new bytes, no temporary file left); `cmd_05_keeps_private_mode` (`0600` and `0640` under umask `022`, in a child process so the umask does not leak); `cmd_05_temporary_path_taken` (a file, a directory, a dangling link: `StaleTemporary`, each untouched); `cmd_06_hard_link_is_refused` (both names keep the old bytes); `cmd_08_failure_before_rename_cleans_up`; `s002_fs_01_wrong_types_are_refused` (`.vegapunk` a link or a file, the manifest a link); `s002_prj_03_vegapunk_without_manifest` (the new message; `vegapunk project` exits 3).
+- [x] **Step 1: Write the failing tests** in `src/files.rs`: `cmd_06_check_owner` (owner, group, and both); `cmd_05_replaces_atomically` (new bytes, no temporary file left); `cmd_05_keeps_private_mode` (`0600` and `0640` under umask `022`, in a child process so the umask does not leak); `cmd_05_temporary_path_taken` (a file, a directory, a dangling link: `StaleTemporary`, each untouched); `cmd_06_hard_link_is_refused` (both names keep the old bytes); `cmd_08_failure_before_rename_cleans_up`; `s002_fs_01_wrong_types_are_refused` (`.vegapunk` a link or a file, the manifest a link); `s002_prj_03_vegapunk_without_manifest` (the new message; `vegapunk project` exits 3).
 - [x] **Step 2: Run** the tests: failures. **Step 3: Implement** D-04 with `std::os::unix::fs::{OpenOptionsExt, MetadataExt, PermissionsExt}`.
 - [x] **Step 4: Run** the tests and `scripts/check`. **Commit:** `Replace the manifest atomically, keeping its metadata`.
 
-**Done when:** the tests pass, and `check_replaceable` has no surviving mutant (`cargo mutants -f src/files.rs`, filtered to it).
+**Done when:** the tests pass, and `check_owner` has no surviving mutant (checked in PC-008).
 
 ### Task 6 · PC-006 · `vegapunk config`
 
-- **Status:** Done. `ByHand` always has the runtime status, rather than its cause's as plan D-09 says: both of its causes are runtime errors, and `Error::status` stays a `const fn`. `cmd_06_check_replaceable`'s black-box companion is `cmd_06_hard_link_and_group_change_are_refused`; its group half ran on macOS, where the user has several groups. The README help transcript changed here, because `tests/docs.rs` pins it.
+- **Status:** Done. `ByHand` always has the runtime status, rather than its cause's as plan D-09 says: both of its causes are runtime errors, and `Error::status` stays a `const fn`. `cmd_06_check_owner`'s black-box companion is `cmd_06_hard_link_and_group_change_are_refused`; its group half ran on macOS, where the user has several groups. The README help transcript changed here, because `tests/docs.rs` pins it.
 - **Depends on:** PC-004, PC-005
 - **Size:** M
 - **Covers:** 002-CMD-01 to 002-CMD-09, 002-CLI-01; AC-004 to AC-010, AC-012 to AC-017 (D-03, D-07, D-09)
@@ -158,15 +158,15 @@ pub fn is_canonical(bytes: &[u8], manifest: &Manifest) -> bool;
 
 ### Task 7 · PC-007 · Documentation
 
-- **Status:** Not started
+- **Status:** Done. The audit found that links, owner, and group were all checked after the temporary file was created, against 002-CMD-09; links now come first (review section 2). `tests/docs.rs` checks each action's usage line, not its full help, in `docs/cli.md`; `config --help` is pinned in full.
 - **Depends on:** PC-006
 - **Size:** S
 - **Covers:** 002-DOC-01, 002-CLI-01 (help pinned)
 - **Deliverables:** `docs/project.md` (the `detection` table, exclusion rules, canonical manifests), `docs/cli.md` (`config`, `init --exclude`, the order of checks, outcomes after the rename, the no-concurrency assumption), `docs/security.md` (001-FS-04 now allows replacing the manifest; metadata rules; concurrency), `docs/architecture.md`, `docs/roadmap.md` (goal 003), `AGENTS.md`, `README.md` (help transcript regenerated), `tests/docs.rs` (`s002_doc_01_...` for each document, and `s002_cli_01_config_help_is_documented`).
 
-- [ ] **Step 1: Write** the failing documentation tests, then the documents.
-- [ ] **Step 2: Audit** each behavioral sentence against a test or the code, as in Spec 001 (review section 2); check every relative link.
-- [ ] **Step 3:** `scripts/check`. **Commit:** `Document project configuration`.
+- [x] **Step 1: Write** the failing documentation tests, then the documents.
+- [x] **Step 2: Audit** each behavioral sentence against a test or the code, as in Spec 001 (review section 2); check every relative link.
+- [x] **Step 3:** `scripts/check`. **Commit:** `Document project configuration`.
 
 **Done when:** the documentation tests pass and the audit is recorded in `review.md`.
 

@@ -1,6 +1,7 @@
 //! Checks of the documents and the repository configuration: the
 //! documentation and engineering requirements of Spec 000 (000-DOC-*,
-//! 000-ENG-*) and Spec 001 (001-DOC-*).
+//! 000-ENG-*), Spec 001 (001-DOC-*), and Spec 002 (002-DOC-01, and the
+//! documented help of 002-CLI-01).
 //!
 //! Documents that describe the code drift when the code changes. These tests
 //! compare the documents with the files and the binary they describe, and check
@@ -481,6 +482,117 @@ fn doc_09_architecture_separates_current_decisions_and_future() {
         assert!(
             architecture.contains(section),
             "docs/architecture.md lacks: {section}"
+        );
+    }
+}
+
+// Spec 002 (002-DOC-01, 002-CLI-01).
+
+#[test]
+fn s002_doc_01_project_doc_states_the_exclusion_rules() {
+    let project = read("docs/project.md");
+    let manifest = read("src/manifest.rs");
+    let limit = manifest
+        .lines()
+        .find(|line| line.starts_with("pub const EXCLUDE_MAX_CHARS"))
+        .and_then(|line| line.split('=').nth(1))
+        .map(|value| value.trim().trim_end_matches(';').to_owned())
+        .unwrap_or_default();
+    assert_eq!(limit, "255");
+    for statement in [
+        "### Excluded directories",
+        "| `detection.exclude` | No |",
+        &format!("1 to {limit} characters"),
+        "no `.` or `..` component",
+        "counts once against the entry limit",
+        "### Changing decisions",
+        "**canonical** form",
+        "rule 7",
+    ] {
+        assert!(project.contains(statement), "docs/project.md: {statement}");
+    }
+}
+
+#[test]
+fn s002_cli_01_config_help_is_documented() {
+    let cli = read("docs/cli.md");
+    let help = vegapunk(&["config", "--help"]);
+    let usage = help.split_once("\n\n").map_or("", |(_, usage)| usage);
+    assert!(!usage.is_empty());
+    assert!(
+        cli.contains(usage),
+        "docs/cli.md does not show `config --help`:\n{usage}"
+    );
+    for action in ["set", "unset", "add", "remove"] {
+        let help = vegapunk(&["config", action, "--help"]);
+        let usage = help
+            .lines()
+            .find_map(|line| line.strip_prefix("Usage: "))
+            .unwrap_or_default();
+        // The table names each action with its key, as the usage line does.
+        let named = usage.replace(
+            "<KEY>",
+            if action == "set" || action == "unset" {
+                "layout"
+            } else {
+                "exclude"
+            },
+        );
+        let named = named.replace("<VALUE>", "<single\\|monorepo>");
+        assert!(cli.contains(&format!("`{named}`")), "docs/cli.md: {named}");
+    }
+}
+
+#[test]
+fn s002_doc_01_cli_doc_describes_config_and_exclude() {
+    let cli = read("docs/cli.md");
+    for statement in [
+        "### `vegapunk config`",
+        "**Each excluded directory,** from `--exclude`",
+        "`config` checks, in this order",
+        "running the same command again is safe",
+        "`config` takes no lock",
+        "| `detection.excluded` |",
+    ] {
+        assert!(cli.contains(statement), "docs/cli.md: {statement}");
+    }
+}
+
+#[test]
+fn s002_doc_01_adr_005_amends_adr_004() {
+    let adr_005 = read("docs/adr/005-manifest-updates.md");
+    assert!(adr_005.contains("- **Amends:** [ADR-004](004-project-manifest.md) rule 6"));
+    assert!(adr_005.contains("7. **Amendment to ADR-004 rule 6.**"));
+    let adr_004 = read("docs/adr/004-project-manifest.md");
+    assert!(adr_004.contains("- **Amended by:** [ADR-005](005-manifest-updates.md) rule 7"));
+}
+
+#[test]
+fn s002_doc_01_other_documents_describe_config() {
+    for (document, statement) in [
+        (
+            "docs/security.md",
+            "`vegapunk config` replaces `.vegapunk/project.toml`",
+        ),
+        (
+            "docs/security.md",
+            "two `config` commands that overlap can lose one change",
+        ),
+        ("docs/architecture.md", "project::{init, show, config}"),
+        (
+            "docs/architecture.md",
+            "| [ADR-005](adr/005-manifest-updates.md) |",
+        ),
+        (
+            "docs/roadmap.md",
+            "| 003 | [002](../specs/002-project-configuration/spec.md) |",
+        ),
+        ("AGENTS.md", "`vegapunk config`"),
+        ("README.md", "vegapunk config add exclude"),
+    ] {
+        assert!(
+            read(document).contains(statement),
+            "{document}: {statement}"
         );
     }
 }

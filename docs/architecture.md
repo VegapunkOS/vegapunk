@@ -10,14 +10,14 @@ If this document and the code disagree, the code is right and this document has 
 
 ## 1. Current implementation
 
-Vegapunk is a single Rust binary, `vegapunk`, with two commands ([cli.md](cli.md)). `vegapunk init` makes the current directory a Vegapunk project by creating its manifest, `.vegapunk/project.toml`. `vegapunk project` reads the manifest and reports what Vegapunk detects in the directory: technologies, components, and whether it is a monorepo ([project.md](project.md)).
+Vegapunk is a single Rust binary, `vegapunk`, with three commands ([cli.md](cli.md)). `vegapunk init` makes the current directory a Vegapunk project by creating its manifest, `.vegapunk/project.toml`. `vegapunk project` reads the manifest and reports what Vegapunk detects in the directory: technologies, components, and whether it is a monorepo ([project.md](project.md)). `vegapunk config` changes one decision in the manifest: the layout, or a directory excluded from detection.
 
 ### Components
 
 The modules follow a logical ports-and-adapters split inside one package (R10): domain modules know nothing about the filesystem or the command line, one module touches the filesystem, and the interface modules handle input and output.
 
 ```
- process arguments ──► src/main.rs ──► cli::run ──► project::{init, show}
+ process arguments ──► src/main.rs ──► cli::run ──► project::{init, show, config}
  current directory     (boundary)        │              │
                                          │              ├─► files     (filesystem: walk, read, create)
                                          │              ├─► manifest  (domain: parse, validate, render)
@@ -31,18 +31,18 @@ The modules follow a logical ports-and-adapters split inside one package (R10): 
 |---|---|---|
 | `src/main.rs` | Boundary | Passes the arguments, the current directory, standard output, and standard error to `cli::run`, and converts the returned `Status` into an exit code. Contains no logic. |
 | `src/cli.rs` | Interface | The command-line definition (clap), dispatch, and escaping of arguments in diagnostics. Writes to the writers it receives, so tests can run it in memory. |
-| `src/project.rs` | Application | `init` and `show`: coordinate the manifest, detection, the report, and the filesystem. |
-| `src/manifest.rs` | Domain | The manifest: parsing, validation, and rendering. No I/O. |
+| `src/project.rs` | Application | `init`, `show`, and `config`: coordinate the manifest, detection, the report, and the filesystem. |
+| `src/manifest.rs` | Domain | The manifest: parsing, validation, rendering, and the changes `config` makes. No I/O. |
 | `src/detect.rs` | Domain | The marker table, components, workspace declarations, and the layout rule. No I/O. |
 | `src/report.rs` | Interface | The report as text and JSON, the undecided-layout message, and writing requested output. |
-| `src/files.rs` | Infrastructure | The only module that touches the filesystem: the bounded walk, reading the manifest, and creating it safely. |
+| `src/files.rs` | Infrastructure | The only module that touches the filesystem: the bounded walk, reading the manifest, creating it, and replacing it safely. |
 | `src/text.rs` | Interface | Escaping of untrusted text. |
 | `src/error.rs` | Interface | `Error`, the typed error enum, and `Status`, the only definition of exit codes. |
 | `src/lib.rs` | | Library root. Everything except the process boundary is in the library so tests can call it directly. |
 
 ### Properties
 
-- **Bounded side effects:** file access only inside the current directory. `vegapunk project` changes nothing; `vegapunk init` creates `.vegapunk/project.toml` and nothing else ([security.md](security.md#the-managed-repository-boundary)). No network access, no child processes, and no environment variables read.
+- **Bounded side effects:** file access only inside the current directory. `vegapunk project` changes nothing; `vegapunk init` creates `.vegapunk/project.toml` and nothing else; `vegapunk config` replaces that file and nothing else ([security.md](security.md#the-managed-repository-boundary)). No network access, no child processes, and no environment variables read.
 - **Deterministic:** the same tree gives the same report and the same manifest bytes, whatever order the filesystem lists entries in. Detection never guesses: when the files do not settle the layout, Vegapunk says so.
 - **No panics on input:** property-based tests run the binary with arbitrary argument vectors, including invalid UTF-8, and with arbitrary manifest bytes.
 - **Plain-text output:** clap's color support is disabled, diagnostics are rendered as plain text, and every control character from arguments or the repository is escaped.
@@ -55,7 +55,7 @@ The modules follow a logical ports-and-adapters split inside one package (R10): 
 
 ## 2. Architecture decisions
 
-These decisions shape the architecture. All four are accepted. Under the [ADR lifecycle](adr/README.md#lifecycle), a later proposed ADR may be relied on only by the specification that introduces it, until it is accepted.
+These decisions shape the architecture. ADR-001 to ADR-004 are accepted; ADR-005 is proposed. Under the [ADR lifecycle](adr/README.md#lifecycle), a later proposed ADR may be relied on only by the specification that introduces it, until it is accepted.
 
 | Decision | Status | Summary |
 |---|---|---|
@@ -63,12 +63,12 @@ These decisions shape the architecture. All four are accepted. Under the [ADR li
 | [ADR-002](adr/002-extensions-as-external-processes.md) | Accepted | Checks, trackers, agents, and other integrations run as external processes that speak versioned protocols. There is no provider-specific code in the core. |
 | [ADR-003](adr/003-exit-code-contract.md) | Accepted | Exit codes separate negative outcomes (1), usage errors (2), and runtime errors (3). Introduced and implemented by Spec 000. |
 | [ADR-004](adr/004-project-manifest.md) | Accepted | `.vegapunk/project.toml`, a schema-versioned TOML manifest, records a project's decisions and only its decisions. Introduced and implemented by Spec 001. |
+| [ADR-005](adr/005-manifest-updates.md) | Proposed | Vegapunk changes a manifest only through an explicit command, and only when the file is canonical. Introduced and implemented by Spec 002; amends ADR-004 rule 6 for schemas not yet released. |
 
 Decisions not yet made. Each will be settled by the increment that first needs it:
 
 | Open decision | Needed by | Depends on |
 |---|---|---|
-| Configuration beyond the manifest's name and layout | Project Configuration | R10, ADR-004 |
 | Execution trust policy: what Vegapunk may run, with which permissions and isolation | Engineering Checks (first command that runs project tools) | R07 |
 | Decision and autonomy model: which decisions a person approves and which a policy may approve | Specification and task increments, before any agent execution | R07, R08 |
 | Persistence of execution state | Agent execution | R10 |

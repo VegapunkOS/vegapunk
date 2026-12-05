@@ -71,7 +71,7 @@ Components:
 Detection: complete
 ```
 
-When the files do not settle whether a repository is one project or a monorepo, `init` writes nothing and prints the exact command that answers the question. See [docs/project.md](docs/project.md) for the manifest and the detection rules, and [docs/cli.md](docs/cli.md) for the commands, exit codes, and output contract.
+When the files do not settle whether a repository is one project or a monorepo, `init` writes nothing and prints the exact command that answers the question. `vegapunk config` changes a recorded decision later, for example `vegapunk config add exclude tests/fixtures` to keep test fixtures out of detection, or `vegapunk config set layout monorepo`. See [docs/project.md](docs/project.md) for the manifest and the detection rules, and [docs/cli.md](docs/cli.md) for the commands, exit codes, and output contract.
 
 ## Documentation
 
@@ -82,7 +82,7 @@ When the files do not settle whether a repository is one project or a monorepo, 
 | [Roadmap](docs/roadmap.md) | Increments, phases, and open research |
 | [Security](docs/security.md) | Threat model, trust boundaries, and rules for future capabilities |
 | [Command line](docs/cli.md) | Commands, options, reports, and exit codes |
-| [Projects](docs/project.md) | The manifest format and the detection rules |
+| [Projects](docs/project.md) | The manifest format, excluded directories, and the detection rules |
 | [Decisions](docs/adr/README.md) | Architecture decision records |
 | [Specifications](specs/) | One directory per increment: spec, plan, tasks, and review |
 

@@ -33,3 +33,35 @@ Changes the author made beyond the findings:
 - `config` has no `--json` option: its one line and its exit code are its whole result (plan D-07).
 
 The reviewer had no questions for the maintainer beyond ratifying ADR-005.
+
+## 2. Documentation audit (PC-007)
+
+Date: 2026-12-04. Performed by the author, not an independent reviewer. Each statement about behavior in the changed documents was traced to a test or to the code. `tests/docs.rs` pins the structure: `s002_cli_01_config_help_is_documented` fails when one line of `config --help` or one action's usage line changes in `docs/cli.md` (checked by editing each), and `s002_doc_01_*` check that every document states the new behavior. Every relative link resolves (a short script, not committed).
+
+The audit found one defect. `docs/cli.md`, following 002-CMD-09, said that hard links, owner, and group are checked before the temporary file, but the code created the temporary file first and then checked all three. A manifest with a second hard link and a stale temporary file got the temporary-file message. `cmd_09_order_of_config_checks` reproduced it, failing first. Links are now checked before the temporary file is created. The owner and group of a new file are known only once it exists, so that check stays after it. 002-CMD-09, plan D-04, and `docs/cli.md` now give this order: links, temporary file, owner and group. `check_replaceable` became `check_owner`.
+
+| Document | Statement | Evidence |
+|---|---|---|
+| `docs/cli.md`, `config` | Bare `config` prints help on standard error, exit 2; `--` before a path starting with `-` | `s002_cli_01_usage_errors` |
+| | Order of checks 1 to 9 | `s002_cli_01_usage_errors`, `cmd_09_path_before_manifest`, `cmd_02_manifest_problems`, `cmd_03_change_in_effect_writes_nothing`, `cfg_04_config_size_boundary`, `cmd_04_non_canonical_is_refused`, `cmd_06_hard_link_and_group_change_are_refused`, and `cmd_09_order_of_config_checks` for size before form, form before links, and links before the temporary file |
+| | A no-op succeeds whatever the manifest looks like, even with a temporary file | `cmd_03_change_in_effect_writes_nothing` |
+| | The edit by hand applies to any TOML form | `cmd_04_non_canonical_is_refused` (inline table), `cmd_04_by_hand_names_tables_and_keys` |
+| | Permission bits set before writing | `cmd_05_keeps_the_permission_bits`, `cmd_05_mode_is_kept`; the order of the calls in `files::publish_replacement` |
+| | Failures before and after the rename, and running the command again | `cmd_08_failure_before_rename`, `cmd_08_failed_directory_sync`, `cmd_08_full_stdout_keeps_the_change` (Linux), `cmd_08_failing_writer_after_the_change` |
+| | A temporary file that cannot be removed is named | Code only: `LeftBehind` in `files::replace_manifest`. No test can make the removal fail without a seam. |
+| | Access control lists, extended attributes, and file flags are not kept; no lock | Documented limits, not tested |
+| `docs/cli.md`, `init` | Excluded directories checked after the name, in order, once each; `--exclude=-x` | `s002_ini_01_invalid_paths_are_usage_errors`, `s002_ini_03_order_of_checks`, `s002_ini_01_repeated_path_is_recorded_once`, `s002_ini_01_path_starting_with_a_dash` |
+| | The 64 KiB check comes before an existing `.vegapunk` | `cfg_04_init_size_boundary`, `s002_ini_03_size_before_existing_vegapunk` |
+| | Suggested commands repeat every option, quoted | `s002_ini_02_suggestions_quote_every_option`, `s002_ini_02_suggestions_repeat_every_exclusion` |
+| | `project` and `config` explain a `.vegapunk` without a manifest | `s002_prj_03_project_with_vegapunk_but_no_manifest`, `cmd_02_manifest_problems` |
+| `docs/cli.md`, reports | `Excluded:` line, quoting, `detection.excluded`, the `config` advice | `s002_prj_01_*`, `s002_prj_02_*`, `cmd_07_success_lines_quote_paths` |
+| `docs/project.md` | `project` and `detection` must be tables, in either form | `man_03_project_must_be_a_table`, `cfg_01_detection_must_be_a_table` |
+| | The canonical form | `cfg_03_renders_sorted_paths_after_project`, `cfg_03_no_detection_table_when_nothing_is_excluded`, `cmd_04_canonical_check` |
+| | Exclusion rules, with positions and duplicates | `cfg_02_path_rules`, `cfg_02_invalid_path_has_its_position`, `cfg_02_duplicate_is_reported_at_its_second_occurrence` |
+| | Counted once, never entered, no gap below | `s002_det_01_budget_pair`, `s002_det_01_unreadable_excluded_directory_is_no_gap` |
+| | Byte comparison, no effect for missing paths, files, and skipped directories | `s002_det_01_case_must_match`, `s002_det_01_prefix_of_a_sibling_is_not_excluded`, `s002_det_02_missing_path_and_file_are_no_op`, `s002_det_02_exclusions_with_no_effect` |
+| | Root files are still read; a root declaration still counts | `s002_det_02_excluded_file_name_is_still_read`, `s002_det_02_root_declaration_still_counts` |
+| | Only the exact name `.vegapunk` is exempt from the entry limit | `s002_det_01_only_the_exact_vegapunk_name_is_exempt` |
+| `docs/security.md` | `config` replaces only the manifest, leaves the temporary path alone, keeps permission bits, refuses links and other owners, never writes more than 64 KiB | The `cmd_02`, `cmd_05`, `cmd_06`, and `cfg_04` tests above, with snapshots of the whole directory |
+| | Two overlapping commands can lose a change | Documented assumption, not tested |
+| `docs/architecture.md`, `docs/roadmap.md`, `AGENTS.md`, `README.md` | Modules, ADR-005, goal 003, the map, the help transcript | `s001_doc_02`, `s001_doc_03`, `s001_doc_05`, `s002_doc_01_other_documents_describe_config` |

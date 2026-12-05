@@ -255,20 +255,18 @@ pub enum Refusal {
     Owner,
 }
 
-/// Whether a manifest with `links` hard links and `manifest`'s owner can be
-/// replaced by a new file with `temporary`'s owner, without changing either
-/// (002-CMD-06).
+/// Whether the manifest's owner and group are those of a new file, so that
+/// replacing it changes neither (002-CMD-06). A new file's are known only
+/// once it exists.
 ///
 /// # Errors
 ///
-/// The [`Refusal`], links first.
-pub fn check_replaceable(links: u64, manifest: Owner, temporary: Owner) -> Result<(), Refusal> {
-    if links > 1 {
-        Err(Refusal::Links)
-    } else if manifest != temporary {
-        Err(Refusal::Owner)
-    } else {
+/// [`Refusal::Owner`].
+pub fn check_owner(manifest: Owner, temporary: Owner) -> Result<(), Refusal> {
+    if manifest == temporary {
         Ok(())
+    } else {
+        Err(Refusal::Owner)
     }
 }
 
@@ -291,6 +289,9 @@ pub fn replace_manifest(root: &Path, contents: &[u8]) -> Result<(), Error> {
         path: PATH.to_owned(),
         source,
     })?;
+    if manifest.nlink() > 1 {
+        return Err(Error::Unreplaceable(Refusal::Links));
+    }
     // `create_new` fails on any existing entry, dangling links included, so
     // nothing found there is ever opened or removed. Mode 0600 until the
     // manifest's own bits are set, so the file is never more open than both.
@@ -350,8 +351,7 @@ fn publish_replacement(
         user: metadata.uid(),
         group: metadata.gid(),
     };
-    check_replaceable(manifest.nlink(), owner(manifest), owner(&temporary))
-        .map_err(Error::Unreplaceable)?;
+    check_owner(owner(manifest), owner(&temporary)).map_err(Error::Unreplaceable)?;
     file.set_permissions(fs::Permissions::from_mode(manifest.mode() & 0o777))
         .map_err(step("create"))?;
     file.write_all(contents).map_err(step("write"))?;
@@ -1018,34 +1018,20 @@ mod tests {
     }
 
     #[test]
-    fn cmd_06_check_replaceable() {
+    fn cmd_06_check_owner() {
         let me = Owner {
             user: 501,
             group: 20,
         };
-        assert_eq!(check_replaceable(1, me, me), Ok(()));
-        assert_eq!(check_replaceable(2, me, me), Err(Refusal::Links));
+        assert_eq!(check_owner(me, me), Ok(()));
         for other in [
             Owner { user: 0, ..me },
             Owner { group: 0, ..me },
             Owner { user: 0, group: 0 },
         ] {
-            assert_eq!(
-                check_replaceable(1, other, me),
-                Err(Refusal::Owner),
-                "{other:?}"
-            );
-            assert_eq!(
-                check_replaceable(1, me, other),
-                Err(Refusal::Owner),
-                "{other:?}"
-            );
+            assert_eq!(check_owner(other, me), Err(Refusal::Owner), "{other:?}");
+            assert_eq!(check_owner(me, other), Err(Refusal::Owner), "{other:?}");
         }
-        // Links are checked first.
-        assert_eq!(
-            check_replaceable(3, Owner { user: 0, ..me }, me),
-            Err(Refusal::Links)
-        );
     }
 
     #[test]
@@ -1210,6 +1196,20 @@ mod tests {
             matches!(error, Error::NoManifest { directory: true }),
             "{error:?}"
         );
+    }
+
+    #[test]
+    fn s002_det_01_only_the_exact_vegapunk_name_is_exempt() {
+        // `.Vegapunk` is not the project's own `.vegapunk`, even where the
+        // filesystem would find one by the other's name.
+        let dir = tempfile::tempdir().unwrap();
+        make(dir.path(), &[".Vegapunk/project.toml", "Cargo.toml"]);
+        let limits = Limits {
+            entries: 1,
+            ..LARGE
+        };
+        let listing = walk(dir.path(), &limits, &[]).unwrap();
+        assert_eq!(listing.gaps, [gap(GapKind::EntryLimit, ".")]);
     }
 
     #[test]

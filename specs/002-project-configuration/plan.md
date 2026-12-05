@@ -78,9 +78,9 @@ A manifest is canonical when `render(&parse(bytes)?) == bytes`.
 
 `files::replace_manifest(root, contents) -> Result<(), Error>`:
 
-1. Check again, without following links, that `.vegapunk` is a directory and the manifest a regular file (001-FS-01), and keep the manifest's metadata: permission bits, owner, group, and link count.
+1. Check again, without following links, that `.vegapunk` is a directory and the manifest a regular file (001-FS-01), and keep the manifest's metadata: permission bits, owner, group, and link count. More than one link is `Unreplaceable(Refusal::Links)`.
 2. Create `.vegapunk/project.toml.tmp` with `create_new` and mode `0600`. `create_new` fails on any existing entry, dangling symbolic links included: that is `StaleTemporary`, and nothing is removed.
-3. Compare the new file's owner and group, and the manifest's link count, with `check_replaceable(manifest: Ids, temporary: Ids) -> Result<(), Refusal>`, a pure function: more than one link is `Refusal::Links`, a different owner or group is `Refusal::Owner`. On a refusal, remove the temporary file.
+3. Compare the new file's owner and group with the manifest's, with `check_owner(manifest: Owner, temporary: Owner) -> Result<(), Refusal>`, a pure function: a difference is `Refusal::Owner`, and the temporary file is removed. The owner and group of a new file are known only once it exists, so this check comes after step 2 (002-CMD-09).
 4. Set the temporary file's permission bits to the manifest's (`File::set_permissions`, so the umask does not apply), then write and `sync_all`.
 5. Rename it onto `project.toml`.
 6. Sync `.vegapunk`. A failure is `AfterChange { cause, durable: false }`: the new manifest is in place.
@@ -158,9 +158,9 @@ Layout:    undecided: <reason>
 ### D-10 · Testing
 
 - Unit tests in `src/manifest.rs`: every path rule and its boundary (255 and 256 characters); parsing with positions; `detection` as an array, a string, and an inline table; `exclude` as a string; duplicates; rendering and round trips; the 64 KiB boundary; `apply`, `done`, `in_effect`, and `by_hand` for each change.
-- Unit tests in `src/files.rs`: the walk with excluded directories, with paired fixtures at the entry budget and one entry over, an excluded unreadable directory (no gap), and an excluded name that is a file; `check_replaceable` for every combination of links, owner, and group; `replace_manifest` with a stale file, directory, and dangling link at the temporary path, mode preservation under a `022` umask, and clean-up after a failed step.
+- Unit tests in `src/files.rs`: the walk with excluded directories, with paired fixtures at the entry budget and one entry over, an excluded unreadable directory (no gap), and an excluded name that is a file; `check_owner` for every combination of owner and group; `replace_manifest` with a stale file, directory, and dangling link at the temporary path, mode preservation under a `022` umask, and clean-up after a failed step.
 - Unit tests in `src/project.rs`: `config` with a writer that fails, so the change is in place and the error says so.
-- Black-box tests in `tests/project.rs` for every acceptance criterion. Flushing `.vegapunk` is made to fail by removing its read permission (mode `0333`): creating, writing, and renaming still work, and opening the directory to sync it does not; the test checks first that permissions apply, as Spec 001's do. The group test changes the manifest's group to another group of the user; it runs where the user has two groups, as on the CI runners, and `check_replaceable`'s unit tests cover the decision everywhere.
+- Black-box tests in `tests/project.rs` for every acceptance criterion. Flushing `.vegapunk` is made to fail by removing its read permission (mode `0333`): creating, writing, and renaming still work, and opening the directory to sync it does not; the test checks first that permissions apply, as Spec 001's do. The group test changes the manifest's group to another group of the user; it runs where the user has two groups, as on the CI runners, and `check_owner`'s unit tests cover the decision everywhere.
 - `tests/docs.rs` pins `config --help` and each action's help, and the README transcript is regenerated.
 - Property tests: any valid set of excluded paths renders and parses back; any sequence of changes that ends where it started gives the bytes it started from.
 - Evaluations as for Spec 001: mutation testing, coverage, and up to two Codex rounds on the code.
