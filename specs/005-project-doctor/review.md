@@ -93,7 +93,7 @@ The fixes after round 2 have tests written with them, mostly after the code; the
 
 ## 7. Acceptance criteria
 
-"Pass" means the named tests passed in `scripts/check --offline` on macOS arm64 at the close-out commit, and in CI on Linux x86_64 and macOS arm64 for [#6](https://github.com/VegapunkOS/vegapunk/pull/6) (run 47546907908 at `e13282b`; the head after the round-2 fixes runs again).
+"Pass" means the named tests passed in `scripts/check --offline` on macOS arm64 at the close-out commit, and in CI on Linux x86_64 and macOS arm64 for [#6](https://github.com/VegapunkOS/vegapunk/pull/6) (run 47546907908 at `e13282b`, and run 47549304491 at `18d31e4`, after the round-2 fixes).
 
 | AC | Evidence | Result |
 |---|---|---|
@@ -112,4 +112,4 @@ The fixes after round 2 have tests written with them, mostly after the code; the
 | AC-013 | `s005_doc_01_cli_doc_lists_every_check` | Pass |
 | AC-014 | Section 2 | Pass |
 | AC-015 | Section 3 | Pass |
-| AC-016 | Sections 4 to 6; CI | Pass at `e13282b`; the round-2 fixes rerun in CI |
+| AC-016 | Sections 4 to 6; CI runs 47546907908 and 47549304491 | Pass |

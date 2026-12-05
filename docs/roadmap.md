@@ -17,7 +17,7 @@ Each goal produces one specification under `specs/`. Spec numbers start at 000, 
 | 003 | [002](../specs/002-project-configuration/spec.md) | Project Configuration: excluded directories and `vegapunk config` | Done ([#3](https://github.com/VegapunkOS/vegapunk/pull/3)) |
 | 004 | [003](../specs/003-repository-discovery/spec.md) | Repository Discovery | In review ([#4](https://github.com/VegapunkOS/vegapunk/pull/4)) |
 | 005 | [004](../specs/004-adaptive-inception/spec.md) | Adaptive Project Inception | In review ([#5](https://github.com/VegapunkOS/vegapunk/pull/5)) |
-| 006 | [005](../specs/005-project-doctor/spec.md) | Project Doctor | Implemented; in review |
+| 006 | [005](../specs/005-project-doctor/spec.md) | Project Doctor | In review ([#6](https://github.com/VegapunkOS/vegapunk/pull/6)) |
 | 007 | 006 | Capability Profiles | Planned |
 | 008 | 007 | Engineering Checks | Planned |
 | 009 | 008 | Requirement & Specification Engine | Planned |
