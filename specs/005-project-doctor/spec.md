@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Drafted under the maintainer's delegation (2026-12-05); revised after the Codex review of the spec and plan ([review.md](review.md), section 1) |
+| Status | Implemented under the maintainer's delegation (2026-12-05); in review. Revised after the Codex reviews ([review.md](review.md), sections 1, 5, and 6) |
 | Phase | 01 — Project Inception |
 | Goal | Goal 006 — Project Doctor |
 | Target release | Part of v0.1 (Project Foundation; see the [roadmap](../../docs/roadmap.md#3-releases)) |
@@ -18,7 +18,7 @@ Tell a person or an agent, in one command, whether Vegapunk can work with a proj
 ## 2. Context
 
 - **Scope set under delegation.** On 2026-12-05 the maintainer asked Claude to keep building until a goal needs research only the maintainer can provide. Phase 01 lists the project doctor (INC-08, "diagnose the state of the project"), and earlier specs left it three judgments: a recorded layout that disagrees with detection (Spec 001, section 3), what discovery finds or misses, such as no license or no CI (Spec 003, section 3), and name-based facts that may be wrong (ADR-006).
-- **What exit code 0 certifies.** Exit code 0 means that Vegapunk can work with the project as it is: the manifest is valid, the layout is decided, by the manifest or by detection, and no interrupted Vegapunk command left anything behind. Only those three checks can be problems. Everything else is advice: a warning never changes the exit code, so a project can keep comments in its manifest, or have no CI, and still pass in CI.
+- **What exit code 0 certifies.** Exit code 0, with the report written in full, means that Vegapunk can work with the project as it is (a reader that closes the output early also gets 0, as for every command): the manifest is valid, the layout is decided, by the manifest or by detection, and no interrupted Vegapunk command left anything behind. Only those three checks can be problems. Everything else is advice: a warning never changes the exit code, so a project can keep comments in its manifest, or have no CI, and still pass in CI.
 - **Observations, not requirements.** The repository checks report whether discovery saw a version control directory, a README, a license, CI, and instructions for coding agents, at the places its tables name, and say what that does and does not prove. Whether a project must have them depends on what it is, which capability profiles (goal 007, with research R03) decide. The doctor does not judge test configuration, code-quality tools, or other documents at all: a Rust project needs no test configuration file.
 - **It works before `init` too.** `vegapunk doctor` runs without a manifest, or with a broken one, reports that as a problem, and still judges what detection and discovery see. An operational failure, such as a manifest that cannot be read, still fails the command with exit code 3, as for `vegapunk project` (ADR-003).
 - **Nothing new is read.** The doctor uses what `vegapunk project` reads, and checks whether anything is at `.vegapunk/project.toml.tmp` without opening it, and only inside a `.vegapunk` that is a real directory (ADR-006, 001-FS-01). It changes nothing.

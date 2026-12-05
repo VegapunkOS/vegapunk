@@ -689,3 +689,58 @@ fn dr_03_closed_output() {
         assert!(text(&output.stderr).starts_with("error: could not write output: "));
     }
 }
+
+#[test]
+fn chk_06_exclusions_that_could_never_matter() {
+    if !permissions_apply() {
+        return;
+    }
+    let (_parent, dir) = healthy_tree();
+    init(
+        &dir,
+        &[
+            "--layout",
+            "single",
+            "--exclude",
+            "outer",
+            "--exclude",
+            "outer/inner",
+            "--exclude",
+            "secret/node_modules/x",
+            "--exclude",
+            "secret/x",
+        ],
+    );
+    let secret = dir.join("secret");
+    fs::create_dir(&secret).expect("a directory");
+    fs::set_permissions(&secret, fs::Permissions::from_mode(0o000)).expect("chmod");
+    let output = run_in(&dir, &["doctor"]);
+    fs::set_permissions(&secret, fs::Permissions::from_mode(0o755)).expect("chmod back");
+    let report = text(&output.stdout);
+    // `secret/x` could be hidden by the gap; the others never mattered:
+    // `outer` is missing, `outer/inner` is below an exclusion, and
+    // `node_modules` is never entered.
+    assert_eq!(
+        status_of(&report, "Excluded directories"),
+        "unknown",
+        "{report}"
+    );
+    assert_eq!(
+        message_of(&report, "Excluded directories"),
+        "\"secret/x\" may be hidden by a detection gap; no effect: \"outer\", \
+         \"outer/inner\", \"secret/node_modules/x\""
+    );
+}
+
+#[test]
+fn dr_02_oversized_manifest() {
+    let (_parent, dir) = healthy();
+    let manifest = dir.join(".vegapunk/project.toml");
+    let mut contents = fs::read_to_string(&manifest).expect("a manifest");
+    contents.push_str(&format!("# {}\n", "x".repeat(65_536)));
+    fs::write(&manifest, contents).expect("written");
+    assert_eq!(run_in(&dir, &["project"]).status.code(), Some(3));
+    let output = run_in(&dir, &["doctor"]);
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(status_of(&text(&output.stdout), "Manifest"), "problem");
+}

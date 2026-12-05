@@ -139,16 +139,16 @@ graph LR
 
 ### Task 7 · PD-007 · Close-out
 
-- **Status:** Not started.
+- **Status:** Done. Dogfooding, traceability (14 of 14), mutation testing, coverage, both code-review rounds, and the acceptance table are recorded (review sections 3 to 7). The branch is pushed as draft pull request [#6](https://github.com/VegapunkOS/vegapunk/pull/6), stacked on #5.
 - **Depends on:** PD-006
 - **Size:** M
 - **Covers:** AC-015, AC-016
 - **Deliverables:** `review.md`.
 
-- [ ] Dogfooding (AC-015).
-- [ ] Traceability: every requirement ID has a test named after it.
-- [ ] Mutation testing restricted to this spec's lines, and coverage.
-- [ ] Up to two Codex review rounds on the code; each finding fixed test first or accepted with a reason.
-- [ ] Push, the pull request, and CI.
+- [x] Dogfooding (AC-015).
+- [x] Traceability: every requirement ID has a test named after it.
+- [x] Mutation testing restricted to this spec's lines, and coverage.
+- [x] Up to two Codex review rounds on the code; each finding fixed test first or accepted with a reason.
+- [x] Push, the pull request, and CI.
 
 **Done when:** every acceptance criterion has its evidence in review.md.

@@ -114,6 +114,7 @@ Checks:
   ok        CI                     GitHub Actions: .github/workflows/ci.yml
   warning   Agent instructions     none found in the project's directories, .claude, .cursor, or .github
                                    Add an AGENTS.md that tells coding agents how to build, test, and change the project, unless no coding agent works on it. The Vegapunk Agent Skill, skills/vegapunk/SKILL.md in the Vegapunk repository, teaches them to use Vegapunk.
+                                   Detection does not look in excluded directories: "tests/fixtures". Put the file where it looks, or stop excluding the directory.
 
 Result: 1 warning
 ```

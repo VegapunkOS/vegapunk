@@ -365,11 +365,7 @@ pub fn doctor(root: &Path, json: bool, stdout: &mut dyn Write) -> Result<Outcome
         gap_lines: &gap_lines,
         marker_files: &listing.markers,
         default_name_valid: project_name(root, None).is_ok(),
-        can_have_effect: &|path: &RelPath| {
-            files::entered(path)
-                || discover::marker(&path.parent(), path.file_name(), discover::Entry::Directory)
-                    .is_some()
-        },
+        can_have_effect: &|path: &RelPath| could_have_effect(&listing, &exclude, path),
     });
     let name = match &state {
         ManifestState::Valid { manifest, .. } => Some(manifest.name.as_str()),
@@ -393,6 +389,33 @@ pub fn doctor(root: &Path, json: bool, stdout: &mut dyn Write) -> Result<Outcome
             Outcome::Healthy
         },
     )
+}
+
+/// Whether excluding `path` could ever change what the walk sees
+/// (005-DET-01, 005-CHK-06): not a file the walk saw, below directories the
+/// walk enters and does not exclude, and a directory it would enter or take
+/// as evidence.
+fn could_have_effect(listing: &detect::Listing, exclude: &[String], path: &RelPath) -> bool {
+    let seen_as_a_file = listing.markers.contains(path)
+        || listing
+            .discovered
+            .iter()
+            .any(|(found, entry)| *entry == discover::Entry::File && found == path);
+    if seen_as_a_file {
+        return false;
+    }
+    let mut ancestor = path.parent();
+    while !ancestor.is_root() {
+        let excluded = exclude
+            .iter()
+            .any(|excluded| excluded.as_bytes() == ancestor.as_bytes());
+        if excluded || !files::entered(&ancestor) {
+            return false;
+        }
+        ancestor = ancestor.parent();
+    }
+    files::entered(path)
+        || discover::marker(&path.parent(), path.file_name(), discover::Entry::Directory).is_some()
 }
 
 /// The manifest's state for the doctor: a project's defect becomes a state,

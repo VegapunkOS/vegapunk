@@ -71,3 +71,45 @@ No mutant of this spec's code survives.
 | 13 | Minor | The close-out evidence was missing at the reviewed commit. | Recorded in sections 3 and 4; CI follows the push. |
 
 Each fix has a test. In this round the doctor's implementation was rewritten first and most of its tests updated or added after it, so these are not test-first fixes; mutation run 2 checks that the tests bite. `scripts/check --offline` passes after the fixes.
+
+## 6. Code review, round 2
+
+**Reviewer:** OpenAI Codex, same setup, at commit `030db11`, asked to verify each round-1 fix and its test, look for defects the fixes introduce, and check the documents again. It ran `cargo test --locked` (492 tests) and `scripts/check --offline`, confirmed by targeted reversals that the tests of round-1 findings 1 to 5, 9, and 11 bite, found finding 10's acceptance sound and accurately documented, and found no regression in fourteen comparisons with Spec 004. **Verdict:** REVISE, with 2 major, 7 minor, and 1 nit.
+
+| # | Severity | Finding | Disposition |
+|---|---|---|---|
+| 1 | Major | An exclusion was unknown when its last component could matter, even below a skipped or excluded ancestor, or when it named a file the walk saw; and a known ineffective exclusion disappeared from the message when another was unknown. | Fixed: `could_have_effect` requires every ancestor to be entered and not excluded, and rejects a file the walk saw; the message keeps both lists (`chk_06_exclusions_that_could_never_matter`, through the binary). |
+| 2 | Minor | A gap made a check unknown even when an exclusion already blocked the only place below it. | Fixed: a place inside an excluded directory is never hidden (`chk_06_an_excluded_place_is_not_hidden`). |
+| 3 | Major | Evidence missed paths that support a judgment: the manifest for a recorded layout and for a disagreement, the effective exclusions, and the gaps behind an `unknown`. | Fixed (`chk_04_effective_exclusions_are_evidence`, `chk_06_an_excluded_place_is_not_hidden`, the `layout_agreement` and `exclusions` assertions). |
+| 4 | Minor | The temporary-file prerequisite applied only to the undecided layout, and its advice promised a manual edit for any refusal. | Fixed: every `config` advice starts with removing a present temporary file, under the same conditions as the temporary check, and the unconditional promise is gone (`chk_03_temporary_file_comes_first_in_every_config_advice`). |
+| 5 | Minor | The CI advice still suggested an excluded path, and the exclusion notice missed ordinary places and directory markers such as `.jj`. | Fixed: the notice names every exclusion that hides a place or a directory marker of the check, and says to put the file where detection looks or to stop excluding the directory (`chk_05_exclusion_notices_follow_the_rules`). |
+| 6 | Minor | Some round-1 fixes had no test that fails without them: the production `can_have_effect`, the README's expected-absence advice, the three-path budget across findings and in a layout, and an oversized manifest. | Fixed: `chk_06_exclusions_that_could_never_matter`, `chk_05_advice_says_when_absence_is_expected`, `rpt_01_three_paths_in_all`, `dr_02_oversized_manifest`. The prose of round-1 finding 12 is checked by reading. |
+| 7 | Minor | Classifying each unreadable gap scanned every project marker, quadratic in the walk's budget. | Fixed: only a gap in the project directory can be at a root file, so only those look at the markers. |
+| 8 | Minor | The certification of exit 0 did not separate a closed reader from a discarded output. | Fixed in the spec and `docs/cli.md`: a closed reader gives 0; a discarded output, the known limitation, gives the checks' code. |
+| 9 | Minor | `docs/project.md` implied that only listed hidden directories can be effective exclusions, and the plan was stale. | Fixed: `.jj`-style directory markers are named, and the plan describes the raw-text exception and the exclusion rule. |
+| 10 | Nit | The coverage commit added five `.profraw` files at the repository root. | Fixed: they are removed, `*.profraw` is ignored, and the tests that start `/bin/sh` with an empty environment now run in a temporary directory and keep `LLVM_PROFILE_FILE`, which is how the profiles landed there. |
+
+The fixes after round 2 have tests written with them, mostly after the code; they have not been reviewed again by the reviewer. A full disk interrupted the gates once while they were written; the space was recovered by removing build directories that the review runs left in the temporary directory.
+
+## 7. Acceptance criteria
+
+"Pass" means the named tests passed in `scripts/check --offline` on macOS arm64 at the close-out commit, and in CI on Linux x86_64 and macOS arm64 for [#6](https://github.com/VegapunkOS/vegapunk/pull/6) (run 47546907908 at `e13282b`; the head after the round-2 fixes runs again).
+
+| AC | Evidence | Result |
+|---|---|---|
+| AC-001 | `dr_01_healthy_project` (text, JSON, and a snapshot of types and bytes), `dr_01_doctor_changes_nothing` | Pass |
+| AC-002 | `dr_02_manifest_problems` (five states), `dr_02_manifest_errors_become_a_check`, `dr_02_vegapunk_as_a_file`, `dr_02_oversized_manifest` | Pass |
+| AC-003 | `chk_02_non_canonical_manifest`, `chk_03_advice_with_a_non_canonical_manifest` | Pass |
+| AC-004 | `chk_02_temporary_file` (with a FIFO, under a timeout), `chk_02_temporary`, `chk_02_temporary_never_follows_vegapunk`, `chk_02_temporary_that_cannot_be_checked` | Pass |
+| AC-005 | `chk_03_undecided_layout`, `chk_03_layout` | Pass |
+| AC-006 | `chk_03_recorded_layout_disagrees`, `chk_03_layout_agreement` | Pass |
+| AC-007 | `chk_04_incomplete_detection`, `chk_06_gaps_hide_only_their_places`, `chk_06_an_excluded_place_is_not_hidden` | Pass |
+| AC-008 | `chk_04_exclusions_without_effect`, `s005_det_01_met_exclusions`, `chk_06_exclusions_that_could_never_matter` | Pass |
+| AC-009 | `chk_05_missing_basics`, `chk_05_several_version_controls` | Pass |
+| AC-010 | `rpt_03_hostile_names`, `rpt_03_doctor_escapes`, `rpt_01_three_paths_in_all` | Pass |
+| AC-011 | `dr_03_usage_and_runtime_errors`, `dr_02_read_failures_stay_runtime_errors` | Pass |
+| AC-012 | `dr_03_closed_output` (`/dev/full` on Linux, in CI), `dr_03_closed_output_exits_with_0`, `dr_03_write_says_whether_the_reader_closed` | Pass (the Linux part in CI) |
+| AC-013 | `s005_doc_01_cli_doc_lists_every_check` | Pass |
+| AC-014 | Section 2 | Pass |
+| AC-015 | Section 3 | Pass |
+| AC-016 | Sections 4 to 6; CI | Pass at `e13282b`; the round-2 fixes rerun in CI |

@@ -43,7 +43,7 @@ pub struct Input<'a> {
 pub fn checks(input: &Input) -> Vec<Check>;   // always 12, in the order of 005-CHK
 ```
 
-Messages, advice, and evidence hold raw text; the reports escape them (D-04). `checks` is a pure function, so every status of every check is unit-tested without a filesystem.
+Messages, advice, and evidence hold raw text, except a broken manifest's message, which is `vegapunk project`'s diagnostic, already escaped; the reports escape the rest (D-04). `checks` is a pure function, so every status of every check is unit-tested without a filesystem.
 
 ### D-02 · Messages and advice
 
@@ -104,7 +104,7 @@ Counts omit kinds that are zero; with none of the three, `Result: no problems`. 
 
 ### D-05 · Met exclusions
 
-In `files::walk`, a directory entry whose path is excluded is pushed to `listing.excluded` when `enter` would have entered it or it matches a directory marker of discovery, instead of being ignored. The doctor reports the manifest's exclusions that are not in `listing.excluded`. The exclusions the doctor reports as having no effect are those in the manifest and not in `listing.excluded`.
+In `files::walk`, a directory entry whose path is excluded is pushed to `listing.excluded` when `enter` would have entered it or it matches a directory marker of discovery, instead of being ignored. The doctor reports the manifest's exclusions that are not in `listing.excluded` as having no effect, or as unknown when they could have had one (`could_have_effect`: not a file the walk saw, below directories the walk enters and does not exclude, and a directory it would enter or take as evidence) in a directory a gap could hide. The exclusions the doctor reports as having no effect are those in the manifest and not in `listing.excluded`.
 
 ### D-06 · Testing
 
