@@ -17,7 +17,7 @@ Each goal produces one specification under `specs/`. Spec numbers start at 000, 
 | 003 | [002](../specs/002-project-configuration/spec.md) | Project Configuration: excluded directories and `vegapunk config` | Done ([#3](https://github.com/VegapunkOS/vegapunk/pull/3)) |
 | 004 | [003](../specs/003-repository-discovery/spec.md) | Repository Discovery | In review ([#4](https://github.com/VegapunkOS/vegapunk/pull/4)) |
 | 005 | [004](../specs/004-adaptive-inception/spec.md) | Adaptive Project Inception | In review ([#5](https://github.com/VegapunkOS/vegapunk/pull/5)) |
-| 006 | 005 | Project Doctor | Planned |
+| 006 | [005](../specs/005-project-doctor/spec.md) | Project Doctor | In review ([#6](https://github.com/VegapunkOS/vegapunk/pull/6)) |
 | 007 | 006 | Capability Profiles | Planned |
 | 008 | 007 | Engineering Checks | Planned |
 | 009 | 008 | Requirement & Specification Engine | Planned |
@@ -65,6 +65,7 @@ Phases group the increments by capability. Component IDs, such as INC-01, are re
 - **Security gate for goal 004 (R07):** discovery reads files and runs nothing, Git included, and records no secrets ([security baseline](security.md), section 5).
 - **Scope of goal 004 (decided under the maintainer's delegation, 2026-12-05):** the Repository Discovery increment reports, beside the components, the repository's version control with its branch, CI, test configuration, code-quality tools, agent instructions, and documents, learned from names and from `.git/HEAD` alone ([ADR-006](adr/006-discovery-reads-names.md)). Judging those findings is goal 006's; tools configured inside other files, frameworks, and databases stay with later goals.
 - **Scope of goal 005 (decided under the maintainer's delegation, 2026-12-05):** the Adaptive Project Inception increment adds `vegapunk init --interactive`, which asks only what the options and the files leave open (the name, directories to exclude, and the layout) and ends by running its equivalent command ([ADR-007](adr/007-questions-only-when-asked.md)); suggests exclusions by directory name; and ships an Agent Skill, `skills/vegapunk/SKILL.md`, so that a coding agent can run the same adoption with a person (ADR-001, rule 3). Asking what the project is waits for goal 007 and research R03, which define the answers; the task tracker and the coding agent wait for phases 03 and 04.
+- **Scope of goal 006 (decided under the maintainer's delegation, 2026-12-05):** the Project Doctor increment adds `vegapunk doctor`, whose exit code 0 certifies that the manifest is valid, the layout decided, and nothing left behind by an interrupted command, and whose other checks are advice: the form of the manifest, a recorded layout that disagrees with detection, incomplete detection, exclusions without effect, and whether discovery saw version control, a README, a license, CI, and agent instructions ([Spec 005](../specs/005-project-doctor/spec.md)). Whether a project must have those, and everything that depends on what it is, such as tests or a 404 page, waits for capability profiles (goal 007) and research R03.
 
 ### Phase 02 · Engineering Standards
 

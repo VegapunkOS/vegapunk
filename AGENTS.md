@@ -21,7 +21,7 @@ Instructions for coding agents working on Vegapunk. This file is an entry point.
 | `src/lib.rs` | Library root: declares the modules |
 | `src/cli.rs` | Argument parsing and dispatch |
 | `src/project.rs` | What `vegapunk init`, `vegapunk project`, and `vegapunk config` do |
-| `src/manifest.rs`, `src/detect.rs`, `src/discover.rs` | The manifest, the detection rules, and repository discovery. No I/O. |
+| `src/manifest.rs`, `src/detect.rs`, `src/discover.rs`, `src/doctor.rs` | The manifest, the detection rules, repository discovery, and the doctor's checks. No I/O. |
 | `src/files.rs` | The only module that touches the filesystem. `clippy.toml` bans the standard library's file functions elsewhere, and a test keeps processes and networking out of this module. |
 | `src/interview.rs` | The questions and bounded answers of `vegapunk init --interactive` ([ADR-007](docs/adr/007-questions-only-when-asked.md)). Reads and writes only the streams it is given. |
 | `src/report.rs`, `src/text.rs` | The text and JSON reports, and escaping of untrusted text |
@@ -30,6 +30,7 @@ Instructions for coding agents working on Vegapunk. This file is an entry point.
 | `tests/cli.rs` | Black-box tests of the binary's arguments and output |
 | `tests/project.rs` | Black-box tests of `init`, `project`, and `config` in temporary directories |
 | `tests/discovery.rs` | Black-box tests of repository discovery in temporary directories |
+| `tests/doctor.rs` | Black-box tests of `vegapunk doctor` in temporary directories |
 | `tests/interview.rs` | Black-box tests of `vegapunk init --interactive` and the suggested exclusions, with answers on standard input |
 | `tests/docs.rs` | Checks that the documents match the code and the binary they describe |
 | `tests/supply_chain.rs` | Dependency checks that `cargo-deny` does not make |

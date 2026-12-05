@@ -728,15 +728,27 @@ fn wait_status(mut child: Child) -> ExitStatus {
     }
 }
 
+/// `/bin/sh` running `script` in `dir` with an empty environment, the binary
+/// under test as `$0`. Only `LLVM_PROFILE_FILE` is kept, so that coverage
+/// runs write their profiles where they expect, never in the repository.
+fn shell_in(dir: &Path, script: &str) -> Command {
+    let mut command = Command::new("/bin/sh");
+    command
+        .arg("-c")
+        .arg(script)
+        .arg(env!("CARGO_BIN_EXE_vegapunk"))
+        .env_clear()
+        .current_dir(dir);
+    if let Some(profile) = std::env::var_os("LLVM_PROFILE_FILE") {
+        command.env("LLVM_PROFILE_FILE", profile);
+    }
+    command
+}
+
 /// Runs `init --interactive` in `dir` through `/bin/sh` with `redirect`, the
 /// answers of AC-001 on standard input when it is open.
 fn interactive_with(dir: &Path, redirect: &str) -> ExitStatus {
-    let mut child = Command::new("/bin/sh")
-        .arg("-c")
-        .arg(format!("exec \"$0\" init --interactive {redirect}"))
-        .arg(env!("CARGO_BIN_EXE_vegapunk"))
-        .env_clear()
-        .current_dir(dir)
+    let mut child = shell_in(dir, &format!("exec \"$0\" init --interactive {redirect}"))
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -876,12 +888,9 @@ fn int_07_unreadable_identity_is_not_a_move() {
 
 #[test]
 fn int_06_diagnostics_survive_few_descriptors() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
     let limited = |args: &str| {
-        Command::new("/bin/sh")
-            .arg("-c")
-            .arg(format!("ulimit -n 4 && exec \"$0\" {args}"))
-            .arg(env!("CARGO_BIN_EXE_vegapunk"))
-            .env_clear()
+        shell_in(dir.path(), &format!("ulimit -n 4 && exec \"$0\" {args}"))
             .output()
             .expect("a shell")
     };

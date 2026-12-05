@@ -31,6 +31,7 @@ It runs locally, requires no specific model, agent, language, framework, or trac
 |---|---|
 | `vegapunk init` | Records the project in `.vegapunk/project.toml` and shows what Vegapunk detects; with `--interactive`, first asks what the files leave open |
 | `vegapunk project` | Shows the project and its repository again; `--json` prints it as one JSON object for tools and agents |
+| `vegapunk doctor` | Checks whether Vegapunk can work with the project and what is worth looking at; exit code 1 when something must be fixed |
 | `vegapunk config` | Changes a recorded decision: the layout, or the directories detection skips |
 
 Vegapunk detects about 30 technologies, and whether a repository is one project or a monorepo, from file names and workspace declarations. It also discovers what the repository has around its code: version control and the current branch, CI, test configuration, code-quality tools, instructions for coding agents, and documents such as the README, the license, and architecture decision records. When the files do not settle a question, it never guesses: it writes nothing and prints the exact commands that answer it.
@@ -93,6 +94,31 @@ $ vegapunk config set layout single
 No change: layout is already "single"
 ```
 
+Then `vegapunk doctor` says whether Vegapunk can work with the project as it is, and what is worth looking at. Its exit code is 1 only when something must be fixed, so CI can run it:
+
+```console
+$ vegapunk doctor
+Project:   acme
+
+Checks:
+  ok        Manifest               valid, schema 0
+  ok        Manifest form          in the form vegapunk writes
+  ok        Temporary file         nothing at .vegapunk/project.toml.tmp
+  ok        Layout                 single, detected from package.json
+  ok        Recorded layout        no layout is recorded
+  ok        Detection              complete
+  ok        Excluded directories   1 excluded, with an effect
+  ok        Version control        Git, branch main: .git
+  ok        README                 README: README.md
+  ok        License                License: LICENSE
+  ok        CI                     GitHub Actions: .github/workflows/ci.yml
+  warning   Agent instructions     none found in the project's directories, .claude, .cursor, or .github
+                                   Add an AGENTS.md that tells coding agents how to build, test, and change the project, unless no coding agent works on it. The Vegapunk Agent Skill, skills/vegapunk/SKILL.md in the Vegapunk repository, teaches them to use Vegapunk.
+                                   Detection does not look in excluded directories: "tests/fixtures". Put the file where it looks, or stop excluding the directory.
+
+Result: 1 warning
+```
+
 ### Answer one question at a time
 
 `vegapunk init --interactive` asks only what the files leave open, adapting each question to the answer before it, and then runs the equivalent command, which it prints so that you can repeat it in a script. Without `--interactive`, Vegapunk never asks: agents and scripts are never left waiting for an answer.
@@ -151,6 +177,7 @@ Usage: vegapunk [COMMAND]
 Commands:
   init     Make the current directory a Vegapunk project
   project  Show the project in the current directory and what Vegapunk detects
+  doctor   Check whether Vegapunk can work with the project, and what to look at
   config   Change a decision recorded in the project's manifest
 
 Options:
@@ -179,7 +206,7 @@ Built in small increments, each one a specification with its evidence:
 | 003 | Project Configuration: excluded directories and `vegapunk config` | Done |
 | 004 | Repository Discovery: version control, CI, tooling, agent instructions, and documents | In review ([#4](https://github.com/VegapunkOS/vegapunk/pull/4)) |
 | 005 | Adaptive Project Inception: `vegapunk init --interactive`, suggested exclusions, and an Agent Skill | In review ([#5](https://github.com/VegapunkOS/vegapunk/pull/5)) |
-| 006 | Project Doctor | Planned for v0.1 |
+| 006 | Project Doctor: `vegapunk doctor` | In review ([#6](https://github.com/VegapunkOS/vegapunk/pull/6)) |
 
 Engineering standards, specifications and tasks, agent execution, and independent verification follow. The [roadmap](docs/roadmap.md) has every phase and the open research.
 

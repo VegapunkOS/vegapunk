@@ -6,8 +6,9 @@ use std::ffi::{OsStr, OsString};
 use std::io::Write;
 use std::path::Path;
 
-use crate::detect::{self, Detected};
+use crate::detect::{self, Detected, RelPath};
 use crate::discover;
+use crate::doctor::{self, ManifestState};
 use crate::error::Error;
 use crate::files;
 use crate::interview::{self, Interview, Topic};
@@ -323,6 +324,133 @@ fn project_name(root: &Path, given: Option<&OsString>) -> Result<String, Error> 
     })?;
     manifest::validate_name(name).map_err(|problem| invalid(name.to_owned(), problem))?;
     Ok(name.to_owned())
+}
+
+/// How `vegapunk doctor` ended (005-DR-03).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Outcome {
+    /// No check is a problem.
+    Healthy,
+    /// At least one check is a problem.
+    Problems,
+    /// The reader closed standard output early, which wins over the checks.
+    Closed,
+}
+
+/// `vegapunk doctor`: reads what it can, runs detection, judges what it
+/// sees, and prints the report. Changes nothing (005-DR-01, 005-DR-02).
+///
+/// # Errors
+///
+/// A manifest that cannot be read for another reason than its state, a
+/// project directory that cannot be listed, or output that cannot be
+/// written.
+pub fn doctor(root: &Path, json: bool, stdout: &mut dyn Write) -> Result<Outcome, Error> {
+    let state = manifest_state(root)?;
+    let temporary = files::temporary(root);
+    let exclude = match &state {
+        ManifestState::Valid { manifest, .. } => manifest.exclude.clone(),
+        _ => Vec::new(),
+    };
+    let listing = files::walk(root, &files::LIMITS, &exclude)?;
+    let detection = detect::analyze(&listing);
+    let findings = discover::findings(&listing);
+    let gap_lines = report::gap_lines(&detection);
+    let checks = doctor::checks(&doctor::Input {
+        manifest: &state,
+        temporary: &temporary,
+        detection: &detection,
+        findings: &findings,
+        met_exclusions: &listing.excluded,
+        gap_lines: &gap_lines,
+        marker_files: &listing.markers,
+        default_name_valid: project_name(root, None).is_ok(),
+        can_have_effect: &|path: &RelPath| could_have_effect(&listing, &exclude, path),
+    });
+    let name = match &state {
+        ManifestState::Valid { manifest, .. } => Some(manifest.name.as_str()),
+        _ => None,
+    };
+    let output = if json {
+        report::doctor_json(name, &checks)
+    } else {
+        report::doctor_text(name, &checks)
+    };
+    if !report::write_complete(stdout, &output)? {
+        return Ok(Outcome::Closed);
+    }
+    Ok(
+        if checks
+            .iter()
+            .any(|check| check.status == doctor::Status::Problem)
+        {
+            Outcome::Problems
+        } else {
+            Outcome::Healthy
+        },
+    )
+}
+
+/// Whether excluding `path` could ever change what the walk sees
+/// (005-DET-01, 005-CHK-06): not a file the walk saw, below directories the
+/// walk enters and does not exclude, and a directory it would enter or take
+/// as evidence.
+fn could_have_effect(listing: &detect::Listing, exclude: &[String], path: &RelPath) -> bool {
+    let seen_as_a_file = listing.markers.contains(path)
+        || listing
+            .discovered
+            .iter()
+            .any(|(found, entry)| *entry == discover::Entry::File && found == path);
+    if seen_as_a_file {
+        return false;
+    }
+    let mut ancestor = path.parent();
+    while !ancestor.is_root() {
+        let excluded = exclude
+            .iter()
+            .any(|excluded| excluded.as_bytes() == ancestor.as_bytes());
+        if excluded || !files::entered(&ancestor) {
+            return false;
+        }
+        ancestor = ancestor.parent();
+    }
+    files::entered(path)
+        || discover::marker(&path.parent(), path.file_name(), discover::Entry::Directory).is_some()
+}
+
+/// The manifest's state for the doctor: a project's defect becomes a state,
+/// and any other failure stays an error (005-DR-02).
+fn manifest_state(root: &Path) -> Result<ManifestState, Error> {
+    let error = match files::read_manifest(root) {
+        Ok(bytes) => match manifest::parse(&bytes) {
+            Ok(manifest) => {
+                let canonical = manifest::is_canonical(&bytes, &manifest);
+                return Ok(ManifestState::Valid {
+                    manifest,
+                    canonical,
+                });
+            }
+            Err(invalid) => Error::InvalidManifest(invalid),
+        },
+        Err(error) => error,
+    };
+    // The error's first line, without `error: `, and its other lines.
+    let shown = error.to_string();
+    let mut lines = shown.lines();
+    let message = lines
+        .next()
+        .unwrap_or_default()
+        .trim_start_matches("error: ")
+        .to_owned();
+    let advice: Vec<String> = lines.map(str::to_owned).collect();
+    Ok(match error {
+        Error::NoManifest { directory: false } => ManifestState::Missing { message, advice },
+        Error::NoManifest { directory: true } => ManifestState::Interrupted { message, advice },
+        Error::InvalidManifest(_) | Error::WrongFileType { .. } => {
+            ManifestState::Broken { message, advice }
+        }
+        other => return Err(other),
+    })
 }
 
 /// `vegapunk project`: reads and validates the manifest, runs detection, and
@@ -729,6 +857,132 @@ mod tests {
             "{shown}"
         );
         assert_eq!(entries(&dir.path().join(".vegapunk")), Vec::<String>::new());
+    }
+
+    fn doctor_text(root: &Path) -> (Result<Outcome, Error>, String) {
+        let mut out = Vec::new();
+        let result = doctor(root, false, &mut out);
+        (result, String::from_utf8(out).unwrap())
+    }
+
+    fn check_line<'a>(text: &'a str, title: &str) -> &'a str {
+        text.lines()
+            .find(|line| line.get(12..).is_some_and(|rest| rest.starts_with(title)))
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn dr_02_manifest_errors_become_a_check() {
+        let dir = tempfile::tempdir().unwrap();
+        project(dir.path());
+        let (result, text) = doctor_text(dir.path());
+        assert!(matches!(result, Ok(Outcome::Problems)), "{result:?}");
+        assert!(
+            check_line(&text, "Manifest ").contains(
+                "problem   Manifest               no Vegapunk project here: .vegapunk/project.toml \
+                 was not found"
+            ),
+            "{text}"
+        );
+        assert!(text.contains("Run vegapunk init to create one."), "{text}");
+        assert!(text.starts_with("Project:   no valid manifest\n"));
+        fs::create_dir(dir.path().join(".vegapunk")).unwrap();
+        let (_, text) = doctor_text(dir.path());
+        assert!(text.contains(".vegapunk exists, but .vegapunk/project.toml was not found"));
+        fs::write(dir.path().join(".vegapunk/project.toml"), "schema = 0\n").unwrap();
+        let (result, text) = doctor_text(dir.path());
+        assert!(matches!(result, Ok(Outcome::Problems)));
+        assert!(
+            text.contains("problem   Manifest               invalid manifest"),
+            "{text}"
+        );
+        assert!(text.contains("Fix it by hand"), "{text}");
+        fs::remove_file(dir.path().join(".vegapunk/project.toml")).unwrap();
+        std::os::unix::fs::symlink("elsewhere", dir.path().join(".vegapunk/project.toml")).unwrap();
+        let (result, text) = doctor_text(dir.path());
+        assert!(matches!(result, Ok(Outcome::Problems)));
+        assert!(
+            text.contains(".vegapunk/project.toml is a symbolic link"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn dr_02_vegapunk_as_a_file() {
+        let dir = tempfile::tempdir().unwrap();
+        project(dir.path());
+        fs::write(dir.path().join(".vegapunk"), "").unwrap();
+        let (result, text) = doctor_text(dir.path());
+        assert!(matches!(result, Ok(Outcome::Problems)));
+        assert!(
+            text.contains(".vegapunk is a regular file, not a directory"),
+            "{text}"
+        );
+        assert!(
+            check_line(&text, "Temporary file").contains(
+                "unknown   Temporary file         could not check .vegapunk/project.toml.tmp: \
+                 .vegapunk is not a directory"
+            ),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn dr_02_read_failures_stay_runtime_errors() {
+        let dir = tempfile::tempdir().unwrap();
+        project(dir.path());
+        init(dir.path(), &named("acme"), &mut Vec::new()).unwrap();
+        let manifest = dir.path().join(".vegapunk/project.toml");
+        fs::set_permissions(
+            &manifest,
+            std::os::unix::fs::PermissionsExt::from_mode(0o000),
+        )
+        .unwrap();
+        let readable = fs::read(&manifest).is_ok();
+        let (result, _) = doctor_text(dir.path());
+        fs::set_permissions(
+            &manifest,
+            std::os::unix::fs::PermissionsExt::from_mode(0o644),
+        )
+        .unwrap();
+        if !readable {
+            assert!(
+                matches!(result, Err(Error::Io { action: "read", .. })),
+                "{result:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn dr_03_closed_output_exits_with_0() {
+        let dir = tempfile::tempdir().unwrap();
+        project(dir.path());
+        assert!(matches!(
+            doctor(dir.path(), false, &mut BrokenPipe),
+            Ok(Outcome::Closed)
+        ));
+        assert!(matches!(
+            doctor(dir.path(), true, &mut FailsAfter(10)),
+            Err(Error::Output(_))
+        ));
+    }
+
+    #[test]
+    fn dr_01_doctor_changes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        project(dir.path());
+        init(dir.path(), &named("acme"), &mut Vec::new()).unwrap();
+        let before = entries(dir.path());
+        let manifest = fs::read(dir.path().join(".vegapunk/project.toml")).unwrap();
+        let (result, text) = doctor_text(dir.path());
+        assert!(matches!(result, Ok(Outcome::Healthy)), "{result:?}");
+        assert!(text.starts_with("Project:   acme\n"));
+        assert_eq!(entries(dir.path()), before);
+        assert_eq!(entries(&dir.path().join(".vegapunk")), ["project.toml"]);
+        assert_eq!(
+            fs::read(dir.path().join(".vegapunk/project.toml")).unwrap(),
+            manifest
+        );
     }
 
     #[test]

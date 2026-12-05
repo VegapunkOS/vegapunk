@@ -177,6 +177,9 @@ pub struct Listing {
     pub discovered: Vec<(RelPath, crate::discover::Entry)>,
     /// What `.git/HEAD` held, if the walk read it (003-VCS-02).
     pub head: HeadFile,
+    /// The excluded directories the walk met and would otherwise have
+    /// entered or taken as evidence, in walk order (005-DET-01).
+    pub excluded: Vec<RelPath>,
 }
 
 /// One technology of a component, with the files that prove it.
@@ -209,6 +212,20 @@ pub enum Reason {
 }
 
 impl Reason {
+    /// Why detection cannot decide, as a phrase for people.
+    #[must_use]
+    pub const fn describe(self) -> &'static str {
+        match self {
+            Self::SeveralProjects => {
+                "projects were found in more than one directory, and no workspace file declares them"
+            }
+            Self::DeclaredWithoutProjects => {
+                "a workspace file is present, but projects were found in fewer than two directories"
+            }
+            Self::Incomplete => "detection is incomplete",
+        }
+    }
+
     /// The value used in JSON reports.
     #[must_use]
     pub const fn as_str(self) -> &'static str {

@@ -10,6 +10,7 @@ use crate::detect::{
     suggested,
 };
 use crate::discover::{Category, Finding, GIT, GitHead};
+use crate::doctor::{Check, Status as DoctorStatus};
 use crate::error::Error;
 use crate::files::LIMITS;
 use crate::manifest::{Layout, PATH, SCHEMA};
@@ -137,15 +138,7 @@ pub fn text(report: &Report<'_>) -> String {
 
 /// Why detection cannot decide, as a phrase.
 const fn explain(reason: Reason) -> &'static str {
-    match reason {
-        Reason::SeveralProjects => {
-            "projects were found in more than one directory, and no workspace file declares them"
-        }
-        Reason::DeclaredWithoutProjects => {
-            "a workspace file is present, but projects were found in fewer than two directories"
-        }
-        Reason::Incomplete => "detection is incomplete",
-    }
+    reason.describe()
 }
 
 /// A path for people to read: lossy UTF-8 with control characters escaped.
@@ -289,6 +282,16 @@ fn repository(findings: &[Finding], complete: bool) -> String {
 }
 
 fn gaps(detection: &Detection) -> String {
+    gap_lines(detection)
+        .iter()
+        .map(|line| format!("  {}\n", escape(line)))
+        .collect()
+}
+
+/// Each gap as the reports word it, unescaped, such as
+/// `could not read: secret` (001-PRJ-02, 005-CHK-04).
+#[must_use]
+pub fn gap_lines(detection: &Detection) -> Vec<String> {
     detection
         .gaps
         .iter()
@@ -305,7 +308,7 @@ fn gaps(detection: &Detection) -> String {
                 GapKind::TooLarge => "too large to read".to_owned(),
                 GapKind::Unparsable => "could not parse".to_owned(),
             };
-            format!("  {what}: {}\n", show(&gap.path))
+            format!("{what}: {}", gap.path.display())
         })
         .collect()
 }
@@ -643,6 +646,143 @@ pub fn equivalent(layout: Option<Layout>, name: &str, exclude: &[String], json: 
 /// characters, so the result is one line (001-INI-03, 002-INI-02).
 fn shell(text: &str) -> String {
     format!("'{}'", text.replace('\'', "'\\''"))
+}
+
+/// The doctor's text report (005-RPT-01): `name` is `None` without a valid
+/// manifest.
+#[must_use]
+pub fn doctor_text(name: Option<&str>, checks: &[Check]) -> String {
+    const STATUS_WIDTH: usize = 10;
+    let mut text = format!(
+        "Project:   {}\n\nChecks:\n",
+        name.map_or_else(|| "no valid manifest".to_owned(), escape)
+    );
+    // The longest title and three spaces, so that every message lines up.
+    let title_width = checks
+        .iter()
+        .map(|check| check.title.chars().count())
+        .max()
+        .unwrap_or(0)
+        + 3;
+    let indent = " ".repeat(2 + STATUS_WIDTH + title_width);
+    for check in checks {
+        text.push_str(&format!(
+            "  {:<STATUS_WIDTH$}{:<title_width$}{}\n",
+            check.status.as_str(),
+            check.title,
+            escape(&check.message)
+        ));
+        for line in &check.advice {
+            text.push_str(&format!("{indent}{}\n", escape(line)));
+        }
+    }
+    let (problems, warnings, unknown) = summary(checks);
+    let mut counts = Vec::new();
+    for (count, one, many) in [
+        (problems, "problem", "problems"),
+        (warnings, "warning", "warnings"),
+        (unknown, "unknown", "unknown"),
+    ] {
+        match count {
+            0 => {}
+            1 => counts.push(format!("1 {one}")),
+            _ => counts.push(format!("{count} {many}")),
+        }
+    }
+    if counts.is_empty() {
+        counts.push("no problems".to_owned());
+    }
+    text.push_str(&format!("\nResult: {}\n", counts.join(", ")));
+    text
+}
+
+/// How many checks are problems, warnings, and unknown.
+fn summary(checks: &[Check]) -> (usize, usize, usize) {
+    let count = |status| checks.iter().filter(|check| check.status == status).count();
+    (
+        count(DoctorStatus::Problem),
+        count(DoctorStatus::Warning),
+        count(DoctorStatus::Unknown),
+    )
+}
+
+/// The doctor's JSON report (005-RPT-02).
+#[must_use]
+pub fn doctor_json(name: Option<&str>, checks: &[Check]) -> String {
+    let (problems, warnings, unknown) = summary(checks);
+    let document = JsonDoctor {
+        version: JSON_VERSION,
+        project: JsonDoctorProject { name },
+        checks: checks
+            .iter()
+            .map(|check| JsonCheck {
+                id: check.id,
+                title: check.title,
+                status: check.status.as_str(),
+                message: &check.message,
+                advice: &check.advice,
+                evidence: check.evidence.iter().map(RelPath::display).collect(),
+            })
+            .collect(),
+        summary: JsonSummary {
+            problems,
+            warnings,
+            unknown,
+        },
+    };
+    serde_json::to_string_pretty(&document).map_or_else(
+        |_| String::new(),
+        |json| escape_raw_characters(&json) + "\n",
+    )
+}
+
+// The doctor's JSON report. Field order is key order (005-RPT-02).
+#[derive(Serialize)]
+struct JsonDoctor<'a> {
+    version: u32,
+    project: JsonDoctorProject<'a>,
+    checks: Vec<JsonCheck<'a>>,
+    summary: JsonSummary,
+}
+
+#[derive(Serialize)]
+struct JsonDoctorProject<'a> {
+    name: Option<&'a str>,
+}
+
+#[derive(Serialize)]
+struct JsonCheck<'a> {
+    id: &'a str,
+    title: &'a str,
+    status: &'a str,
+    message: &'a str,
+    advice: &'a [String],
+    evidence: Vec<String>,
+}
+
+#[derive(Serialize)]
+struct JsonSummary {
+    problems: usize,
+    warnings: usize,
+    unknown: usize,
+}
+
+/// Writes requested output and says whether all of it was written: `false`
+/// when the reader closed standard output early, which is not an error
+/// (000-ROB-02) but must not be mistaken for a complete report (005-DR-03).
+///
+/// # Errors
+///
+/// [`Error::Output`] if writing or flushing fails for another reason.
+pub fn write_complete(stdout: &mut dyn Write, text: &str) -> Result<bool, Error> {
+    match stdout
+        .write_all(text.as_bytes())
+        .and_then(|()| stdout.flush())
+    {
+        Ok(()) => Ok(true),
+        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(false),
+        Err(error) => Err(Error::Output(error)),
+    }
 }
 
 /// Writes requested output. A reader that stops reading early, as in
@@ -1622,6 +1762,257 @@ mod tests {
         assert_eq!(
             equivalent(Some(Layout::Single), "a", &[], false),
             "vegapunk init --layout single --name='a'"
+        );
+    }
+
+    fn doctor_check(
+        id: &'static str,
+        title: &'static str,
+        status: crate::doctor::Status,
+        message: &str,
+        advice: &[&str],
+    ) -> crate::doctor::Check {
+        crate::doctor::Check {
+            id,
+            title,
+            status,
+            message: message.to_owned(),
+            advice: advice.iter().map(|line| (*line).to_owned()).collect(),
+            evidence: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn rpt_01_doctor_text() {
+        use crate::doctor::Status;
+        let checks = [
+            doctor_check("manifest", "Manifest", Status::Ok, "valid, schema 0", &[]),
+            doctor_check(
+                "layout",
+                "Layout",
+                Status::Problem,
+                "undecided: why",
+                &[
+                    "To decide, run one of:",
+                    "  vegapunk config set layout single",
+                ],
+            ),
+            doctor_check(
+                "agent_instructions",
+                "Agent instructions",
+                Status::Warning,
+                "none found",
+                &["Add an AGENTS.md."],
+            ),
+            doctor_check("readme", "README", Status::Unknown, "a gap", &[]),
+        ];
+        assert_eq!(
+            doctor_text(Some("acme"), &checks),
+            "Project:   acme\n\
+             \n\
+             Checks:\n\
+             \x20 ok        Manifest             valid, schema 0\n\
+             \x20 problem   Layout               undecided: why\n\
+             \x20                                To decide, run one of:\n\
+             \x20                                  vegapunk config set layout single\n\
+             \x20 warning   Agent instructions   none found\n\
+             \x20                                Add an AGENTS.md.\n\
+             \x20 unknown   README               a gap\n\
+             \n\
+             Result: 1 problem, 1 warning, 1 unknown\n"
+        );
+        assert!(doctor_text(None, &checks).starts_with("Project:   no valid manifest\n"));
+    }
+
+    #[test]
+    fn rpt_01_result_line() {
+        use crate::doctor::Status;
+        let result = |statuses: &[Status]| {
+            let checks: Vec<crate::doctor::Check> = statuses
+                .iter()
+                .map(|status| doctor_check("x", "X", *status, "m", &[]))
+                .collect();
+            doctor_text(Some("a"), &checks)
+                .lines()
+                .last()
+                .unwrap_or_default()
+                .to_owned()
+        };
+        assert_eq!(result(&[Status::Ok]), "Result: no problems");
+        assert_eq!(
+            result(&[Status::Problem, Status::Problem]),
+            "Result: 2 problems"
+        );
+        assert_eq!(result(&[Status::Warning]), "Result: 1 warning");
+        assert_eq!(
+            result(&[
+                Status::Warning,
+                Status::Warning,
+                Status::Unknown,
+                Status::Unknown
+            ]),
+            "Result: 2 warnings, 2 unknown"
+        );
+        assert_eq!(
+            result(&[Status::Problem, Status::Unknown]),
+            "Result: 1 problem, 1 unknown"
+        );
+    }
+
+    #[test]
+    fn rpt_02_doctor_json() {
+        use crate::doctor::Status;
+        let mut readme = doctor_check("readme", "README", Status::Ok, "README (README.md)", &[]);
+        readme.evidence = vec![path("README.md")];
+        let checks = [
+            doctor_check(
+                "manifest",
+                "Manifest",
+                Status::Problem,
+                "no manifest",
+                &["Run init."],
+            ),
+            readme,
+            doctor_check("ci", "CI", Status::Warning, "none found", &["Add CI."]),
+            doctor_check("license", "License", Status::Unknown, "a gap", &[]),
+        ];
+        let text = doctor_json(None, &checks);
+        assert!(text.ends_with("}\n"));
+        let value: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let keys = |value: &serde_json::Value| -> Vec<String> {
+            value
+                .as_object()
+                .map(|object| object.keys().cloned().collect())
+                .unwrap_or_default()
+        };
+        // serde_json sorts keys; the raw text keeps the order.
+        let positions: Vec<usize> = ["\"version\"", "\"project\"", "\"checks\"", "\"summary\""]
+            .iter()
+            .map(|key| text.find(key).unwrap_or(usize::MAX))
+            .collect();
+        assert!(positions.is_sorted() && positions.iter().all(|at| *at < usize::MAX));
+        let fields: Vec<usize> = [
+            "\"id\"",
+            "\"title\"",
+            "\"status\"",
+            "\"message\"",
+            "\"advice\"",
+            "\"evidence\"",
+        ]
+        .iter()
+        .map(|key| text.find(key).unwrap_or(usize::MAX))
+        .collect();
+        assert!(fields.is_sorted() && fields.iter().all(|at| *at < usize::MAX));
+        assert_eq!(keys(&value), ["checks", "project", "summary", "version"]);
+        assert_eq!(at(&value, "/version"), 0);
+        assert!(at(&value, "/project/name").is_null());
+        assert_eq!(at(&value, "/checks/0/status"), "problem");
+        assert_eq!(at(&value, "/checks/0/advice/0"), "Run init.");
+        assert_eq!(at(&value, "/checks/1/evidence/0"), "README.md");
+        assert_eq!(at(&value, "/summary/problems"), 1);
+        assert_eq!(at(&value, "/summary/warnings"), 1);
+        assert_eq!(at(&value, "/summary/unknown"), 1);
+        let named: serde_json::Value =
+            serde_json::from_str(&doctor_json(Some("acme"), &checks)).unwrap();
+        assert_eq!(at(&named, "/project/name"), "acme");
+    }
+
+    #[test]
+    fn rpt_02_advice_is_always_an_array() {
+        use crate::doctor::Status;
+        let checks = [doctor_check(
+            "manifest",
+            "Manifest",
+            Status::Ok,
+            "valid",
+            &[],
+        )];
+        let value: serde_json::Value =
+            serde_json::from_str(&doctor_json(Some("a"), &checks)).unwrap();
+        assert_eq!(at(&value, "/checks/0/advice"), &serde_json::json!([]));
+        assert_eq!(at(&value, "/checks/0/evidence"), &serde_json::json!([]));
+    }
+
+    #[test]
+    fn rpt_03_doctor_escapes() {
+        use crate::doctor::Status;
+        let mut check = doctor_check(
+            "readme",
+            "README",
+            Status::Ok,
+            "README (README.m\td, a\u{202e}b)",
+            &["line\u{1b}[31m"],
+        );
+        check.evidence = vec![path("README.m\td"), path("a\u{202e}b")];
+        let checks = [check];
+        let text = doctor_text(Some("acme"), &checks);
+        assert!(
+            text.contains("README (README.m\\td, a\\u{202e}b)"),
+            "{text}"
+        );
+        assert!(text.contains("line\\u{1b}[31m"), "{text}");
+        let json = doctor_json(Some("acme"), &checks);
+        assert!(
+            !json
+                .chars()
+                .any(|c| c != '\n' && crate::text::needs_escape(c)),
+            "{json}"
+        );
+        let value: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(at(&value, "/checks/0/evidence/0"), "README.m\td");
+        assert_eq!(at(&value, "/checks/0/evidence/1"), "a\u{202e}b");
+        assert_eq!(at(&value, "/checks/0/advice/0"), "line\u{1b}[31m");
+    }
+
+    #[test]
+    fn dr_03_write_says_whether_the_reader_closed() {
+        struct Closed;
+        impl Write for Closed {
+            fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+                Err(io::ErrorKind::BrokenPipe.into())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Err(io::ErrorKind::BrokenPipe.into())
+            }
+        }
+        struct Full;
+        impl Write for Full {
+            fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+                Err(io::ErrorKind::StorageFull.into())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        assert!(matches!(write_complete(&mut Vec::new(), "x"), Ok(true)));
+        assert!(matches!(write_complete(&mut Closed, "x"), Ok(false)));
+        assert!(matches!(
+            write_complete(&mut Full, "x"),
+            Err(Error::Output(_))
+        ));
+    }
+
+    #[test]
+    fn chk_04_gap_lines_are_raw() {
+        let detection = analyze(&Listing {
+            gaps: vec![
+                Gap {
+                    kind: GapKind::Unreadable,
+                    path: path("se\tcret"),
+                },
+                Gap {
+                    kind: GapKind::EntryLimit,
+                    path: path(".github/workflows"),
+                },
+            ],
+            ..Listing::default()
+        });
+        assert_eq!(
+            gap_lines(&detection),
+            [
+                "stopped at 1,000 entries in: .github/workflows",
+                "could not read: se\tcret",
+            ]
         );
     }
 }

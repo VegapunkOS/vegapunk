@@ -17,6 +17,7 @@ use std::path::{Path, PathBuf};
 
 use crate::detect::{Gap, GapKind, HeadFile, Listing, RelPath, RootFile, is_marker};
 use crate::discover::{self, Entry};
+use crate::doctor::Temporary;
 use crate::error::Error;
 use crate::manifest::{MAX_BYTES, PATH};
 
@@ -122,6 +123,27 @@ pub fn ensure_absent(root: &Path) -> Result<(), Error> {
             path: DIRECTORY.to_owned(),
             source,
         }),
+    }
+}
+
+/// What is at `.vegapunk/project.toml.tmp`, left by an interrupted
+/// `vegapunk config` (005-CHK-02). Nothing is opened or followed: the path
+/// is looked at only inside a `.vegapunk` that is a directory, never through
+/// a symbolic link (001-FS-01).
+#[must_use]
+pub fn temporary(root: &Path) -> Temporary {
+    match fs::symlink_metadata(root.join(DIRECTORY)) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Temporary::Absent,
+        Err(error) => return Temporary::Unchecked(error.to_string()),
+        Ok(metadata) if !metadata.file_type().is_dir() => {
+            return Temporary::Unchecked(format!("{DIRECTORY} is not a directory"));
+        }
+        Ok(_) => {}
+    }
+    match fs::symlink_metadata(root.join(TEMPORARY)) {
+        Ok(_) => Temporary::Present,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Temporary::Absent,
+        Err(error) => Temporary::Unchecked(error.to_string()),
     }
 }
 
@@ -547,6 +569,15 @@ pub fn walk(root: &Path, limits: &Limits, exclude: &[String]) -> Result<Listing,
                         listing.head = read_head(&absolute(root, &path));
                     }
                 }
+                // An exclusion has an effect only where the walk would have
+                // entered the directory or taken it as evidence (005-DET-01).
+                EntryKind::Directory
+                    if enter(&path, &entry.name)
+                        || discover::marker(&directory, &entry.name, Entry::Directory)
+                            .is_some() =>
+                {
+                    listing.excluded.push(path);
+                }
                 EntryKind::Directory | EntryKind::Other => {}
             }
         }
@@ -664,6 +695,12 @@ fn excluded(exclude: &[String], path: &RelPath) -> bool {
     exclude
         .binary_search_by(|excluded| excluded.as_bytes().cmp(path.as_bytes()))
         .is_ok()
+}
+
+/// Whether the walk would enter the directory at `path` (005-DET-01).
+#[must_use]
+pub fn entered(path: &RelPath) -> bool {
+    enter(path, path.file_name())
 }
 
 /// Whether the walk enters the directory at `path`, named `name`: a listed
@@ -1013,6 +1050,143 @@ mod tests {
         let mut found = markers(listing);
         found.sort_unstable();
         found
+    }
+
+    fn met(listing: &Listing) -> Vec<String> {
+        listing.excluded.iter().map(RelPath::display).collect()
+    }
+
+    #[test]
+    fn s005_det_01_met_exclusions() {
+        let dir = tempfile::tempdir().unwrap();
+        make(
+            dir.path(),
+            &[
+                "Cargo.toml",
+                "tests/fixtures/a/package.json",
+                "node_modules/x/y",
+                ".vscode/settings.json",
+                ".github/workflows/ci.yml",
+                ".jj/repo",
+            ],
+        );
+        let exclude = excluded(&[
+            ".github",
+            ".jj",
+            ".vscode",
+            "Cargo.toml",
+            "missing",
+            "node_modules",
+            "node_modules/x",
+            "tests/fixtures",
+        ]);
+        let listing = walk(dir.path(), &LARGE, &exclude).unwrap();
+        // `.github` is entered, `.jj` is evidence, `tests/fixtures` is
+        // entered; the rest would never have been entered.
+        assert_eq!(met(&listing), [".github", ".jj", "tests/fixtures"]);
+        // What the walk saw otherwise, stated independently of the walk.
+        assert_eq!(markers(&listing), ["Cargo.toml"]);
+        let discovered: Vec<String> = listing
+            .discovered
+            .iter()
+            .map(|(path, _)| path.display())
+            .collect();
+        assert!(discovered.is_empty(), "{discovered:?}");
+        // Nothing else changes.
+        let mut plain = walk(dir.path(), &LARGE, &exclude).unwrap();
+        plain.excluded.clear();
+        let mut expected = listing.clone();
+        expected.excluded.clear();
+        assert_eq!(plain, expected);
+    }
+
+    #[test]
+    fn s005_det_01_nested_exclusion_is_never_met() {
+        let dir = tempfile::tempdir().unwrap();
+        make(dir.path(), &["a/b/package.json"]);
+        let listing = walk(dir.path(), &LARGE, &excluded(&["a", "a/b"])).unwrap();
+        assert_eq!(met(&listing), ["a"]);
+    }
+
+    #[test]
+    fn s005_det_01_entered() {
+        let entered = |text: &str| super::entered(&RelPath::from_bytes(text.as_bytes().to_vec()));
+        for path in [".github", ".github/workflows", ".git", "src", "a/b"] {
+            assert!(entered(path), "{path}");
+        }
+        for path in [
+            ".vscode",
+            ".github/workflows/x",
+            "node_modules",
+            "a/target",
+            "a/.x",
+        ] {
+            assert!(!entered(path), "{path}");
+        }
+    }
+
+    #[test]
+    fn chk_02_temporary() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(temporary(dir.path()), Temporary::Absent);
+        fs::create_dir(dir.path().join(".vegapunk")).unwrap();
+        assert_eq!(temporary(dir.path()), Temporary::Absent);
+        let path = dir.path().join(TEMPORARY);
+        fs::write(&path, "").unwrap();
+        assert_eq!(temporary(dir.path()), Temporary::Present);
+        fs::remove_file(&path).unwrap();
+        fs::create_dir(&path).unwrap();
+        assert_eq!(temporary(dir.path()), Temporary::Present);
+        fs::remove_dir(&path).unwrap();
+        std::os::unix::fs::symlink("nowhere", &path).unwrap();
+        assert_eq!(temporary(dir.path()), Temporary::Present);
+        fs::remove_file(&path).unwrap();
+        mkfifo(&path);
+        let root = dir.path().to_path_buf();
+        assert_eq!(
+            within_five_seconds(move || temporary(&root)),
+            Temporary::Present
+        );
+    }
+
+    #[test]
+    fn chk_02_temporary_that_cannot_be_checked() {
+        if !permissions_apply() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let vegapunk = dir.path().join(".vegapunk");
+        fs::create_dir(&vegapunk).unwrap();
+        fs::set_permissions(&vegapunk, fs::Permissions::from_mode(0o600)).unwrap();
+        let inside = temporary(dir.path());
+        fs::set_permissions(&vegapunk, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(matches!(inside, Temporary::Unchecked(_)), "{inside:?}");
+        let project = dir.path().join("project");
+        fs::create_dir(&project).unwrap();
+        fs::set_permissions(&project, fs::Permissions::from_mode(0o600)).unwrap();
+        let outside = temporary(&project);
+        fs::set_permissions(&project, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(matches!(outside, Temporary::Unchecked(_)), "{outside:?}");
+    }
+
+    #[test]
+    fn chk_02_temporary_never_follows_vegapunk() {
+        let dir = tempfile::tempdir().unwrap();
+        let elsewhere = dir.path().join("elsewhere");
+        make(&elsewhere, &["project.toml.tmp"]);
+        let project = dir.path().join("project");
+        fs::create_dir(&project).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, project.join(".vegapunk")).unwrap();
+        assert_eq!(
+            temporary(&project),
+            Temporary::Unchecked(".vegapunk is not a directory".to_owned())
+        );
+        fs::remove_file(project.join(".vegapunk")).unwrap();
+        fs::write(project.join(".vegapunk"), "").unwrap();
+        assert_eq!(
+            temporary(&project),
+            Temporary::Unchecked(".vegapunk is not a directory".to_owned())
+        );
     }
 
     #[test]
