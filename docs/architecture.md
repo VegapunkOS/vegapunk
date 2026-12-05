@@ -36,6 +36,7 @@ The modules follow a logical ports-and-adapters split inside one package (R10): 
 | `src/manifest.rs` | Domain | The manifest: parsing, validation, rendering, and the changes `config` makes. No I/O. |
 | `src/detect.rs` | Domain | The marker table, components, workspace declarations, and the layout rule. No I/O. |
 | `src/discover.rs` | Domain | The discovery markers, the head of `.git/HEAD`, and the repository's findings ([ADR-006](adr/006-discovery-reads-names.md)). No I/O. |
+| `src/interview.rs` | Interface | The interview of `vegapunk init --interactive`: writes questions, reads bounded answers, and parses each one ([ADR-007](adr/007-questions-only-when-asked.md)). Reads and writes only the streams it receives. |
 | `src/report.rs` | Interface | The report as text and JSON, the undecided-layout message, and writing requested output. |
 | `src/files.rs` | Infrastructure | The only module that touches the filesystem: the bounded walk, reading the manifest, creating it, and replacing it safely. |
 | `src/text.rs` | Interface | Escaping of untrusted text. |
@@ -57,7 +58,7 @@ The modules follow a logical ports-and-adapters split inside one package (R10): 
 
 ## 2. Architecture decisions
 
-These decisions shape the architecture. ADR-001 to ADR-005 are accepted; ADR-006 is proposed. Under the [ADR lifecycle](adr/README.md#lifecycle), a later proposed ADR may be relied on only by the specification that introduces it, until it is accepted.
+These decisions shape the architecture. ADR-001 to ADR-005 are accepted; ADR-006 and ADR-007 are proposed. Under the [ADR lifecycle](adr/README.md#lifecycle), a later proposed ADR may be relied on only by the specification that introduces it, until it is accepted.
 
 | Decision | Status | Summary |
 |---|---|---|
@@ -67,6 +68,7 @@ These decisions shape the architecture. ADR-001 to ADR-005 are accepted; ADR-006
 | [ADR-004](adr/004-project-manifest.md) | Accepted | `.vegapunk/project.toml`, a schema-versioned TOML manifest, records a project's decisions and only its decisions. Introduced and implemented by Spec 001. |
 | [ADR-005](adr/005-manifest-updates.md) | Accepted | Vegapunk changes a manifest only through an explicit command, and only when the file is canonical. Introduced and implemented by Spec 002; amends ADR-004 rule 6 for schemas not yet released. |
 | [ADR-006](adr/006-discovery-reads-names.md) | Proposed | Detection and discovery learn from names, read a file only when a specification names it and its use, and never run anything; of Git's metadata, only `.git/HEAD` is read. Introduced and implemented by Spec 003. |
+| [ADR-007](adr/007-questions-only-when-asked.md) | Proposed | Vegapunk asks questions only when an option requests it, on standard error, with bounded answers validated as options are; an interview ends by running its equivalent command. Introduced and implemented by Spec 004. |
 
 Decisions not yet made. Each will be settled by the increment that first needs it:
 
