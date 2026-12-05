@@ -81,7 +81,7 @@ pub fn is_canonical(bytes: &[u8], manifest: &Manifest) -> bool;
 
 ### Task 2 · PC-002 · The walk skips excluded directories
 
-- **Status:** Not started
+- **Status:** Done. With exclusion disabled, the five `s002_det_01_` tests fail; the two `s002_det_02_` tests pass either way, by design: they catch a walk that excludes too much.
 - **Depends on:** nothing
 - **Size:** S
 - **Covers:** 002-DET-01, 002-DET-02 (D-05)
@@ -89,10 +89,10 @@ pub fn is_canonical(bytes: &[u8], manifest: &Manifest) -> bool;
 
 **Interfaces (produces):** `pub fn walk(root: &Path, limits: &Limits, exclude: &[String]) -> Result<Listing, Error>`, with `exclude` sorted.
 
-- [ ] **Step 1: Write the failing tests:** `s002_det_01_excluded_directory_is_not_entered`; `s002_det_01_budget_pair` (with a small `Limits`: a tree at exactly the budget with an excluded directory holding many entries is complete, and the same tree with one more root entry is incomplete); `s002_det_01_unreadable_excluded_directory_is_no_gap` (permissions checked first); `s002_det_01_prefix_of_a_sibling_is_not_excluded`; `s002_det_01_nested_path_is_excluded`; `s002_det_01_case_must_match`; `s002_det_02_missing_path_and_file_are_no_op`; `s002_det_02_excluded_file_name_is_still_read` (excluding `Cargo.toml` leaves the root marker and its declaration).
-- [ ] **Step 2: Run** `cargo test --locked --lib files`: failures.
-- [ ] **Step 3: Implement** D-05.
-- [ ] **Step 4: Run** the tests and `scripts/check`. **Commit:** `Skip excluded directories during detection`.
+- [x] **Step 1: Write the failing tests:** `s002_det_01_excluded_directory_is_not_entered`; `s002_det_01_budget_pair` (with a small `Limits`: a tree at exactly the budget with an excluded directory holding many entries is complete, and the same tree with one more root entry is incomplete); `s002_det_01_unreadable_excluded_directory_is_no_gap` (permissions checked first); `s002_det_01_prefix_of_a_sibling_is_not_excluded`; `s002_det_01_nested_path_is_excluded`; `s002_det_01_case_must_match`; `s002_det_02_missing_path_and_file_are_no_op`; `s002_det_02_excluded_file_name_is_still_read` (excluding `Cargo.toml` leaves the root marker and its declaration).
+- [x] **Step 2: Run** `cargo test --locked --lib files`: failures.
+- [x] **Step 3: Implement** D-05.
+- [x] **Step 4: Run** the tests and `scripts/check`. **Commit:** `Skip excluded directories during detection`.
 
 **Done when:** the tests pass and Spec 001's walk tests pass unchanged apart from the new argument.
 

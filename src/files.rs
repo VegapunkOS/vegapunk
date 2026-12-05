@@ -259,13 +259,14 @@ const SKIPPED: &[&[u8]] = &[
     b"obj",
 ];
 
-/// Lists the markers below `root`, within `limits` (plan D-05).
+/// Lists the markers below `root`, within `limits` (plan D-05), without
+/// entering the directories in `exclude`, which must be sorted (002-DET-01).
 ///
 /// # Errors
 ///
 /// Only when `root` itself cannot be listed: then detection has nothing to
 /// report (001-DET-05).
-pub fn walk(root: &Path, limits: &Limits) -> Result<Listing, Error> {
+pub fn walk(root: &Path, limits: &Limits, exclude: &[String]) -> Result<Listing, Error> {
     let mut listing = Listing::default();
     let mut remaining = limits.entries;
     let mut pending = vec![RelPath::root()];
@@ -302,7 +303,9 @@ pub fn walk(root: &Path, limits: &Limits) -> Result<Listing, Error> {
         for entry in entries {
             let path = join(&directory, &entry.name);
             match entry.kind {
-                EntryKind::Directory if !skipped(&entry.name) => subdirectories.push(path),
+                EntryKind::Directory if !skipped(&entry.name) && !excluded(exclude, &path) => {
+                    subdirectories.push(path);
+                }
                 EntryKind::File if is_marker(&entry.name) => {
                     if directory.is_root() {
                         read_root_file(root, &entry.name, limits, &mut listing);
@@ -410,6 +413,15 @@ fn collect(
     }
     entries.sort_by(|a, b| a.name.cmp(&b.name));
     Listed::Entries(entries)
+}
+
+/// Whether `path` is one of the sorted `exclude` paths, compared as bytes
+/// (002-DET-01). A file is never looked up, so an excluded name never hides
+/// a file (002-DET-02).
+fn excluded(exclude: &[String], path: &RelPath) -> bool {
+    exclude
+        .binary_search_by(|excluded| excluded.as_bytes().cmp(path.as_bytes()))
+        .is_ok()
 }
 
 fn skipped(name: &[u8]) -> bool {
@@ -520,7 +532,7 @@ mod tests {
             dir.path(),
             &["b/go.mod", "Cargo.toml", "a/package.json", "README.md"],
         );
-        let listing = walk(dir.path(), &LARGE).unwrap();
+        let listing = walk(dir.path(), &LARGE, &[]).unwrap();
         assert_eq!(
             markers(&listing),
             ["Cargo.toml", "a/package.json", "b/go.mod"]
@@ -540,7 +552,7 @@ mod tests {
             dir.path().join("Cargo.toml"),
         )
         .unwrap();
-        let listing = walk(dir.path(), &LARGE).unwrap();
+        let listing = walk(dir.path(), &LARGE, &[]).unwrap();
         assert_eq!(listing, Listing::default());
     }
 
@@ -564,7 +576,7 @@ mod tests {
                 ".github/Dockerfile",
             ],
         );
-        let listing = walk(dir.path(), &LARGE).unwrap();
+        let listing = walk(dir.path(), &LARGE, &[]).unwrap();
         assert_eq!(listing, Listing::default());
     }
 
@@ -572,14 +584,14 @@ mod tests {
     fn det_01_hidden_files_are_still_examined() {
         let dir = tempfile::tempdir().unwrap();
         make(dir.path(), &[".tf", "x/.tf"]);
-        assert!(walk(dir.path(), &LARGE).unwrap().markers.is_empty());
+        assert!(walk(dir.path(), &LARGE, &[]).unwrap().markers.is_empty());
     }
 
     #[test]
     fn det_01_deep_markers_are_found() {
         let dir = tempfile::tempdir().unwrap();
         make(dir.path(), &["a/b/c/d/e/f/Cargo.toml"]);
-        let listing = walk(dir.path(), &LARGE).unwrap();
+        let listing = walk(dir.path(), &LARGE, &[]).unwrap();
         assert_eq!(markers(&listing), ["a/b/c/d/e/f/Cargo.toml"]);
     }
 
@@ -588,7 +600,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         fs::create_dir(dir.path().join("package.json")).unwrap();
         mkfifo(&dir.path().join("Cargo.toml"));
-        let listing = walk(dir.path(), &LARGE).unwrap();
+        let listing = walk(dir.path(), &LARGE, &[]).unwrap();
         assert_eq!(listing, Listing::default());
     }
 
@@ -600,7 +612,7 @@ mod tests {
             entries: 3,
             ..LARGE
         };
-        let listing = walk(dir.path(), &limits).unwrap();
+        let listing = walk(dir.path(), &limits, &[]).unwrap();
         assert!(listing.markers.is_empty());
         assert_eq!(listing.gaps, [gap(GapKind::EntryLimit, "a")]);
     }
@@ -651,10 +663,10 @@ mod tests {
             entries: 3,
             ..LARGE
         };
-        let before = walk(dir.path(), &limits).unwrap();
+        let before = walk(dir.path(), &limits, &[]).unwrap();
         assert!(before.gaps.is_empty());
         make(dir.path(), &[".vegapunk/project.toml"]);
-        assert_eq!(walk(dir.path(), &limits).unwrap(), before);
+        assert_eq!(walk(dir.path(), &limits, &[]).unwrap(), before);
     }
 
     #[test]
@@ -665,7 +677,7 @@ mod tests {
             entries: 3,
             ..LARGE
         };
-        let listing = walk(dir.path(), &limits).unwrap();
+        let listing = walk(dir.path(), &limits, &[]).unwrap();
         assert_eq!(markers(&listing), ["a/Cargo.toml"]);
         assert!(listing.gaps.is_empty());
     }
@@ -684,7 +696,7 @@ mod tests {
             entries: 5,
             ..LARGE
         };
-        let listing = walk(dir.path(), &limits).unwrap();
+        let listing = walk(dir.path(), &limits, &[]).unwrap();
         assert!(listing.markers.is_empty(), "{:?}", markers(&listing));
         assert_eq!(listing.gaps, [gap(GapKind::EntryLimit, "big")]);
     }
@@ -702,7 +714,7 @@ mod tests {
             entries: 3,
             ..LARGE
         };
-        let listing = walk(dir.path(), &limits).unwrap();
+        let listing = walk(dir.path(), &limits, &[]).unwrap();
         assert_eq!(
             listing,
             Listing {
@@ -712,6 +724,149 @@ mod tests {
         );
     }
 
+    fn excluded(paths: &[&str]) -> Vec<String> {
+        let mut paths: Vec<String> = paths.iter().map(|path| (*path).to_owned()).collect();
+        paths.sort_unstable();
+        paths
+    }
+
+    fn sorted_markers(listing: &Listing) -> Vec<String> {
+        let mut found = markers(listing);
+        found.sort_unstable();
+        found
+    }
+
+    #[test]
+    fn s002_det_01_excluded_directory_is_not_entered() {
+        let dir = tempfile::tempdir().unwrap();
+        make(
+            dir.path(),
+            &[
+                "Cargo.toml",
+                "tests/fixtures/app/package.json",
+                "tests/unit/go.mod",
+            ],
+        );
+        let listing = walk(dir.path(), &LARGE, &excluded(&["tests/fixtures"])).unwrap();
+        assert_eq!(
+            sorted_markers(&listing),
+            ["Cargo.toml", "tests/unit/go.mod"]
+        );
+        assert!(listing.gaps.is_empty());
+    }
+
+    #[test]
+    fn s002_det_01_budget_pair() {
+        // The root lists `Cargo.toml` and `fixtures`; the 50 entries inside
+        // `fixtures` are never listed, so they cost nothing.
+        let dir = tempfile::tempdir().unwrap();
+        let mut files = vec!["Cargo.toml".to_owned()];
+        files.extend((0..50).map(|n| format!("fixtures/f{n}")));
+        make(
+            dir.path(),
+            &files.iter().map(String::as_str).collect::<Vec<_>>(),
+        );
+        let limits = Limits {
+            entries: 2,
+            ..LARGE
+        };
+        let exclude = excluded(&["fixtures"]);
+        let at_budget = walk(dir.path(), &limits, &exclude).unwrap();
+        assert_eq!(markers(&at_budget), ["Cargo.toml"]);
+        assert!(at_budget.gaps.is_empty());
+        // One more root entry: `fixtures` still counts once, so this is over.
+        make(dir.path(), &["one-more"]);
+        let over = walk(dir.path(), &limits, &exclude).unwrap();
+        assert_eq!(over.gaps, [gap(GapKind::EntryLimit, ".")]);
+        assert!(over.markers.is_empty());
+    }
+
+    #[test]
+    fn s002_det_01_unreadable_excluded_directory_is_no_gap() {
+        let dir = tempfile::tempdir().unwrap();
+        make(dir.path(), &["secret/Cargo.toml", "z/go.mod"]);
+        let secret = dir.path().join("secret");
+        fs::set_permissions(&secret, fs::Permissions::from_mode(0o000)).unwrap();
+        let readable = fs::read_dir(&secret).is_ok();
+        let listing = walk(dir.path(), &LARGE, &excluded(&["secret"]));
+        fs::set_permissions(&secret, fs::Permissions::from_mode(0o755)).unwrap();
+        if readable {
+            eprintln!("skipped: permissions do not stop this user (root?)");
+            return;
+        }
+        let listing = listing.unwrap();
+        assert_eq!(markers(&listing), ["z/go.mod"]);
+        assert!(listing.gaps.is_empty());
+    }
+
+    #[test]
+    fn s002_det_01_prefix_of_a_sibling_is_not_excluded() {
+        let dir = tempfile::tempdir().unwrap();
+        make(
+            dir.path(),
+            &[
+                "app/package.json",
+                "app2/package.json",
+                "app-x/go.mod",
+                "ap/go.mod",
+            ],
+        );
+        let listing = walk(dir.path(), &LARGE, &excluded(&["app"])).unwrap();
+        assert_eq!(
+            sorted_markers(&listing),
+            ["ap/go.mod", "app-x/go.mod", "app2/package.json"]
+        );
+    }
+
+    #[test]
+    fn s002_det_01_nested_path_is_excluded() {
+        let dir = tempfile::tempdir().unwrap();
+        make(
+            dir.path(),
+            &["a/b/go.mod", "a/c/go.mod", "b/go.mod", "a/b2/go.mod"],
+        );
+        let listing = walk(dir.path(), &LARGE, &excluded(&["a/b", "zzz"])).unwrap();
+        assert_eq!(
+            sorted_markers(&listing),
+            ["a/b2/go.mod", "a/c/go.mod", "b/go.mod"]
+        );
+    }
+
+    #[test]
+    fn s002_det_01_case_must_match() {
+        let dir = tempfile::tempdir().unwrap();
+        make(dir.path(), &["fixtures/go.mod"]);
+        let listing = walk(dir.path(), &LARGE, &excluded(&["Fixtures"])).unwrap();
+        assert_eq!(markers(&listing), ["fixtures/go.mod"]);
+    }
+
+    #[test]
+    fn s002_det_02_missing_path_and_file_are_no_op() {
+        let dir = tempfile::tempdir().unwrap();
+        make(
+            dir.path(),
+            &["a/go.mod", "b/package.json", "node_modules/x/go.mod"],
+        );
+        let plain = walk(dir.path(), &LARGE, &[]).unwrap();
+        let exclude = excluded(&["missing", "a/go.mod", "node_modules", ".git"]);
+        assert_eq!(walk(dir.path(), &LARGE, &exclude).unwrap(), plain);
+    }
+
+    #[test]
+    fn s002_det_02_excluded_file_name_is_still_read() {
+        let dir = tempfile::tempdir().unwrap();
+        make(dir.path(), &["Cargo.toml", "a/Cargo.toml"]);
+        fs::write(
+            dir.path().join("Cargo.toml"),
+            "[workspace]\nmembers = [\"a\"]\n",
+        )
+        .unwrap();
+        let plain = walk(dir.path(), &LARGE, &[]).unwrap();
+        assert_eq!(plain.root_files.len(), 1);
+        let exclude = excluded(&["Cargo.toml"]);
+        assert_eq!(walk(dir.path(), &LARGE, &exclude).unwrap(), plain);
+    }
+
     #[test]
     fn det_05_unreadable_directory_is_a_gap() {
         let dir = tempfile::tempdir().unwrap();
@@ -719,7 +874,7 @@ mod tests {
         let secret = dir.path().join("secret");
         fs::set_permissions(&secret, fs::Permissions::from_mode(0o000)).unwrap();
         let readable = fs::read_dir(&secret).is_ok();
-        let listing = walk(dir.path(), &LARGE);
+        let listing = walk(dir.path(), &LARGE, &[]);
         fs::set_permissions(&secret, fs::Permissions::from_mode(0o755)).unwrap();
         if readable {
             eprintln!("skipped: permissions do not stop this user (root?)");
@@ -734,7 +889,7 @@ mod tests {
     fn det_05_unlistable_root_is_an_error() {
         let dir = tempfile::tempdir().unwrap();
         let missing = dir.path().join("missing");
-        let error = walk(&missing, &LARGE).unwrap_err();
+        let error = walk(&missing, &LARGE, &[]).unwrap_err();
         assert!(
             matches!(error, Error::Io { action: "list", ref path, .. } if path == "the project directory"),
             "{error:?}"
@@ -747,7 +902,7 @@ mod tests {
         make(dir.path(), &["a/Cargo.toml", "a/package.json"]);
         fs::write(dir.path().join("Cargo.toml"), "[package]\n").unwrap();
         fs::write(dir.path().join("package.json"), "{}").unwrap();
-        let listing = walk(dir.path(), &LARGE).unwrap();
+        let listing = walk(dir.path(), &LARGE, &[]).unwrap();
         assert_eq!(
             listing.root_files,
             [
@@ -766,7 +921,7 @@ mod tests {
             file_bytes: 8,
             ..LARGE
         };
-        let listing = walk(dir.path(), &limits).unwrap();
+        let listing = walk(dir.path(), &limits, &[]).unwrap();
         assert_eq!(markers(&listing), ["Cargo.toml", "package.json"]);
         assert_eq!(listing.root_files, [(RootFile::PackageJson, vec![b' '; 8])]);
         assert_eq!(listing.gaps, [gap(GapKind::TooLarge, "Cargo.toml")]);
@@ -779,7 +934,7 @@ mod tests {
         fs::write(&file, "{}").unwrap();
         fs::set_permissions(&file, fs::Permissions::from_mode(0o000)).unwrap();
         let readable = fs::read(&file).is_ok();
-        let listing = walk(dir.path(), &LARGE).unwrap();
+        let listing = walk(dir.path(), &LARGE, &[]).unwrap();
         if readable {
             eprintln!("skipped: permissions do not stop this user (root?)");
             return;
@@ -793,7 +948,7 @@ mod tests {
     fn det_05_nested_root_file_names_are_not_read() {
         let dir = tempfile::tempdir().unwrap();
         make(dir.path(), &["a/Cargo.toml"]);
-        assert!(walk(dir.path(), &LARGE).unwrap().root_files.is_empty());
+        assert!(walk(dir.path(), &LARGE, &[]).unwrap().root_files.is_empty());
     }
 
     #[test]
@@ -804,7 +959,7 @@ mod tests {
             "[workspace]\nmembers = [\"a\"]\n",
         )
         .unwrap();
-        let listing = walk(dir.path(), &LARGE).unwrap();
+        let listing = walk(dir.path(), &LARGE, &[]).unwrap();
         assert_eq!(listing, Listing::default());
     }
 
@@ -1167,7 +1322,7 @@ mod tests {
             let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
             make(a.path(), &first);
             make(b.path(), &second);
-            let (listing_a, listing_b) = (walk(a.path(), &LARGE).unwrap(), walk(b.path(), &LARGE).unwrap());
+            let (listing_a, listing_b) = (walk(a.path(), &LARGE, &[]).unwrap(), walk(b.path(), &LARGE, &[]).unwrap());
             prop_assert_eq!(analyze(&listing_a), analyze(&listing_b));
             prop_assert_eq!(listing_a, listing_b);
         }

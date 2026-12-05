@@ -36,7 +36,7 @@ pub struct InitOptions {
 pub fn init(root: &Path, options: &InitOptions, stdout: &mut dyn Write) -> Result<(), Error> {
     let name = project_name(root, options.name.as_ref())?;
     files::ensure_absent(root)?;
-    let detection = detect::analyze(&files::walk(root, &files::LIMITS)?);
+    let detection = detect::analyze(&files::walk(root, &files::LIMITS, &[])?);
     if options.layout.is_none() && matches!(detection.layout, Detected::Ambiguous(_)) {
         let repeated = options.name.as_ref().map(|_| name.as_str());
         return Err(Error::LayoutUndecided(report::undecided(
@@ -108,7 +108,7 @@ fn project_name(root: &Path, given: Option<&OsString>) -> Result<String, Error> 
 pub fn show(root: &Path, json: bool, stdout: &mut dyn Write) -> Result<(), Error> {
     let bytes = files::read_manifest(root)?;
     let manifest = manifest::parse(&bytes).map_err(Error::InvalidManifest)?;
-    let detection = detect::analyze(&files::walk(root, &files::LIMITS)?);
+    let detection = detect::analyze(&files::walk(root, &files::LIMITS, &[])?);
     let report = Report {
         name: &manifest.name,
         layout: report::layout_view(manifest.layout, &detection),
