@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Implemented; awaiting maintainer acceptance (see [review.md](review.md)) |
+| Status | Done (2026-12-04); awaiting merge of [PR #1](https://github.com/VegapunkOS/vegapunk/pull/1). See [review.md](review.md). |
 | Phase | 00 — Foundation |
 | Goal | Goal 001 — Foundation |
 | Target release | Part of v0.1 (Project Foundation, specs 000–005; see the [roadmap](../../docs/roadmap.md#3-releases)) |
@@ -157,7 +157,7 @@ Every requirement ID (`000-XXX-NN`) appears in the test name or the review evide
 | Q1 | Which proposed principles are approved? | **Resolved (2026-12-04):** Goal 001 lists eleven non-negotiable principles; they are approved. Composability is not in that list and was dropped. Traceability, the repository as source of truth, and never relaxing acceptance criteria stay proposed. | — |
 | Q2 | How should contributions be signed off: a Developer Certificate of Origin (DCO), a Contributor License Agreement (CLA), or neither? Who owns the copyright: a person, Wingsoft, or "The Vegapunk Authors"? | **Open.** Decide before the first external contribution. A CLA keeps relicensing options open, for example for commercial offerings. A DCO has less friction. This is a business decision for the project owner. | Merging external contributions; not this spec |
 | Q3 | Has "Vegapunk" been checked for trademark conflicts? The name comes from a character in an existing franchise. | Run a trademark search in the software classes before investing further in branding: domains, logo, package names. | Nothing in this spec; branding work |
-| Q4 | Which platforms are supported? | **Assumed, reversible:** tier 1 is Linux x86_64 and macOS arm64, both covered by the CI workflow. Windows is unsupported until R07 and R10 settle process isolation, which is platform-specific. | Nothing; confirm when convenient |
+| Q4 | Which platforms are supported? | **Confirmed (2026-12-04, under the maintainer's delegation):** tier 1 is Linux x86_64 and macOS arm64, both covered by the CI workflow. Windows is unsupported until R07 and R10 settle process isolation, which is platform-specific. | — |
 
 ## 9. Definition of done
 

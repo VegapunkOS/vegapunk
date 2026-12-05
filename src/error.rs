@@ -6,6 +6,8 @@
 use std::fmt;
 use std::io;
 
+use crate::manifest::{self, Invalid, NameProblem};
+
 /// How a Vegapunk invocation ended. Each variant maps to one exit code.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Status {
@@ -42,6 +44,47 @@ pub enum Error {
     Usage(clap::Error),
     /// The command's output could not be written to standard output.
     Output(io::Error),
+    /// A filesystem operation failed.
+    Io {
+        /// What Vegapunk was doing, as a verb: "list", "read", "create".
+        action: &'static str,
+        /// What it was doing it to, for people to read.
+        path: String,
+        /// The cause.
+        source: io::Error,
+    },
+    /// The project name from `--name` or the directory breaks 001-MAN-03 (001-INI-02).
+    InvalidName {
+        /// The name, escaped for display.
+        shown: String,
+        /// What is wrong with it.
+        problem: NameProblem,
+    },
+    /// Detection cannot decide the layout and `--layout` was not given
+    /// (001-INI-03). Holds the full message, from `report::undecided`.
+    LayoutUndecided(String),
+    /// `init` found something named `.vegapunk` (001-INI-04).
+    AlreadyExists,
+    /// There is no manifest in the project directory (001-PRJ-04).
+    NoManifest,
+    /// The manifest breaks 001-MAN-01 to 001-MAN-04 (001-PRJ-05).
+    InvalidManifest(Invalid),
+    /// `.vegapunk` is not a directory, or the manifest is not a regular file (001-FS-01).
+    WrongFileType {
+        /// `.vegapunk` or `.vegapunk/project.toml`.
+        path: &'static str,
+        /// "a directory" or "a regular file".
+        expected: &'static str,
+        /// What was found, such as "a symbolic link".
+        found: &'static str,
+    },
+    /// A failure, after which clean-up could not remove everything (001-INI-06).
+    LeftBehind {
+        /// The failure that started the clean-up.
+        cause: Box<Error>,
+        /// What is left, for people to read.
+        left: Vec<String>,
+    },
 }
 
 impl Error {
@@ -49,8 +92,14 @@ impl Error {
     #[must_use]
     pub const fn status(&self) -> Status {
         match self {
-            Self::Usage(_) => Status::Usage,
-            Self::Output(_) => Status::Runtime,
+            Self::Usage(_) | Self::InvalidName { .. } | Self::LayoutUndecided(_) => Status::Usage,
+            Self::Output(_)
+            | Self::Io { .. }
+            | Self::AlreadyExists
+            | Self::NoManifest
+            | Self::InvalidManifest(_)
+            | Self::WrongFileType { .. }
+            | Self::LeftBehind { .. } => Status::Runtime,
         }
     }
 }
@@ -64,6 +113,50 @@ impl fmt::Display for Error {
             // characters in it are escaped (000-CLI-06).
             Self::Usage(error) => f.write_str(&escape_controls(&error.render().to_string())),
             Self::Output(error) => writeln!(f, "error: could not write output: {error}"),
+            Self::Io {
+                action,
+                path,
+                source,
+            } => writeln!(f, "error: could not {action} {path}: {source}"),
+            Self::InvalidName { shown, problem } => write!(
+                f,
+                "error: cannot use '{shown}' as the project name: {}\n\
+                 Choose a name with --name, for example: vegapunk init --name my-project\n",
+                problem.describe()
+            ),
+            Self::LayoutUndecided(message) => f.write_str(message),
+            Self::AlreadyExists => f.write_str(
+                "error: .vegapunk already exists, so init changed nothing\n\
+                 If an earlier vegapunk init was interrupted, remove .vegapunk and run it again.\n",
+            ),
+            Self::NoManifest => f.write_str(
+                "error: no Vegapunk project here: .vegapunk/project.toml was not found\n\
+                 Run vegapunk init to create one.\n",
+            ),
+            Self::InvalidManifest(Invalid {
+                problem,
+                position: Some(position),
+            }) => writeln!(
+                f,
+                "error: invalid manifest {}:{}:{}: {problem}",
+                manifest::PATH,
+                position.line,
+                position.column
+            ),
+            Self::InvalidManifest(Invalid {
+                problem,
+                position: None,
+            }) => writeln!(f, "error: invalid manifest {}: {problem}", manifest::PATH),
+            Self::WrongFileType {
+                path,
+                expected,
+                found,
+            } => writeln!(f, "error: {path} is {found}, not {expected}"),
+            Self::LeftBehind { cause, left } => writeln!(
+                f,
+                "{cause}error: could not clean up; left behind: {}",
+                left.join(", ")
+            ),
         }
     }
 }
@@ -86,7 +179,14 @@ impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Usage(error) => Some(error),
-            Self::Output(error) => Some(error),
+            Self::Output(error) | Self::Io { source: error, .. } => Some(error),
+            Self::LeftBehind { cause, .. } => Some(cause.as_ref()),
+            Self::InvalidName { .. }
+            | Self::LayoutUndecided(_)
+            | Self::AlreadyExists
+            | Self::NoManifest
+            | Self::InvalidManifest(_)
+            | Self::WrongFileType { .. } => None,
         }
     }
 }
@@ -122,6 +222,132 @@ mod tests {
         assert_eq!(
             error.to_string(),
             "error: could not write output: disk full\n"
+        );
+    }
+
+    #[test]
+    fn det_05_io_error_names_the_action_and_the_path() {
+        let error = Error::Io {
+            action: "list",
+            path: "the project directory".to_owned(),
+            source: io::Error::other("permission denied"),
+        };
+        assert_eq!(error.status(), Status::Runtime);
+        assert_eq!(
+            error.to_string(),
+            "error: could not list the project directory: permission denied\n"
+        );
+        let source = std::error::Error::source(&error).expect("a source");
+        assert!(source.downcast_ref::<io::Error>().is_some());
+    }
+
+    #[test]
+    fn ini_02_invalid_name_suggests_the_option() {
+        let error = Error::InvalidName {
+            shown: " x".to_owned(),
+            problem: NameProblem::SurroundingWhitespace,
+        };
+        assert_eq!(error.status(), Status::Usage);
+        assert_eq!(
+            error.to_string(),
+            "error: cannot use ' x' as the project name: it starts or ends with whitespace\n\
+             Choose a name with --name, for example: vegapunk init --name my-project\n"
+        );
+    }
+
+    #[test]
+    fn ini_03_undecided_layout_is_a_usage_error() {
+        let error = Error::LayoutUndecided("error: cannot tell\n".to_owned());
+        assert_eq!(error.status(), Status::Usage);
+        assert_eq!(error.to_string(), "error: cannot tell\n");
+    }
+
+    #[test]
+    fn ini_04_already_exists_says_what_to_do() {
+        assert_eq!(Error::AlreadyExists.status(), Status::Runtime);
+        assert_eq!(
+            Error::AlreadyExists.to_string(),
+            "error: .vegapunk already exists, so init changed nothing\n\
+             If an earlier vegapunk init was interrupted, remove .vegapunk and run it again.\n"
+        );
+    }
+
+    #[test]
+    fn prj_04_no_manifest_suggests_init() {
+        assert_eq!(Error::NoManifest.status(), Status::Runtime);
+        assert_eq!(
+            Error::NoManifest.to_string(),
+            "error: no Vegapunk project here: .vegapunk/project.toml was not found\n\
+             Run vegapunk init to create one.\n"
+        );
+    }
+
+    #[test]
+    fn prj_05_invalid_manifest_names_the_file_and_the_position() {
+        let error = Error::InvalidManifest(Invalid {
+            problem: "schema 1 is not supported; this version reads schema 0".to_owned(),
+            position: Some(manifest::Position {
+                line: 1,
+                column: 10,
+            }),
+        });
+        assert_eq!(error.status(), Status::Runtime);
+        assert_eq!(
+            error.to_string(),
+            "error: invalid manifest .vegapunk/project.toml:1:10: \
+             schema 1 is not supported; this version reads schema 0\n"
+        );
+        let error = Error::InvalidManifest(Invalid {
+            problem: "the manifest is larger than 64 KiB".to_owned(),
+            position: None,
+        });
+        assert_eq!(
+            error.to_string(),
+            "error: invalid manifest .vegapunk/project.toml: the manifest is larger than 64 KiB\n"
+        );
+    }
+
+    #[test]
+    fn fs_01_wrong_file_type_names_what_was_found() {
+        let error = Error::WrongFileType {
+            path: ".vegapunk",
+            expected: "a directory",
+            found: "a symbolic link",
+        };
+        assert_eq!(error.status(), Status::Runtime);
+        assert_eq!(
+            error.to_string(),
+            "error: .vegapunk is a symbolic link, not a directory\n"
+        );
+    }
+
+    #[test]
+    fn ini_06_left_behind_names_the_cause_and_what_is_left() {
+        let error = Error::LeftBehind {
+            cause: Box::new(Error::Output(io::Error::other("disk full"))),
+            left: vec![".vegapunk/project.toml".to_owned(), ".vegapunk".to_owned()],
+        };
+        assert_eq!(error.status(), Status::Runtime);
+        assert_eq!(
+            error.to_string(),
+            "error: could not write output: disk full\n\
+             error: could not clean up; left behind: .vegapunk/project.toml, .vegapunk\n"
+        );
+        assert!(std::error::Error::source(&error).is_some());
+    }
+
+    #[test]
+    fn s001_cli_05_usage_errors_escape_controls_a_parse_left_raw() {
+        // Arguments reach clap escaped (cli.rs); this is the second line of
+        // defense for any usage error built from raw text.
+        let raw = clap::Command::new("vegapunk").error(
+            clap::error::ErrorKind::InvalidValue,
+            "bad \u{1b}[31m value\u{9b}\nsecond\tline",
+        );
+        let shown = Error::Usage(raw).to_string();
+        assert!(
+            shown.contains("bad \\u{1b}[31m value\\u{9b}\nsecond\tline"),
+            "{shown:?}"
         );
     }
 

@@ -3,5 +3,11 @@
 fn main() -> std::process::ExitCode {
     let mut stdout = std::io::stdout().lock();
     let mut stderr = std::io::stderr().lock();
-    vegapunk::cli::run(std::env::args_os(), &mut stdout, &mut stderr).into()
+    vegapunk::cli::run(
+        std::env::args_os(),
+        std::env::current_dir(),
+        &mut stdout,
+        &mut stderr,
+    )
+    .into()
 }

@@ -1,0 +1,1175 @@
+//! The only module that touches the filesystem (Spec 001, plan D-05 and D-10).
+//!
+//! `clippy.toml` bans the standard library's file access everywhere else.
+//! The exemption below also lifts its process and network bans in this
+//! module, so a test checks that this module names neither. Review checks
+//! that it never calls `remove_dir_all`, `File::create`, or `std::fs::write`,
+//! which could delete or overwrite user files (001-FS-04).
+#![allow(clippy::disallowed_types, clippy::disallowed_methods)]
+
+use std::ffi::OsStr;
+use std::fs;
+use std::io::Read;
+use std::io::Write;
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::os::unix::fs::FileTypeExt;
+use std::path::{Path, PathBuf};
+
+use crate::detect::{Gap, GapKind, Listing, RelPath, RootFile, is_marker};
+use crate::error::Error;
+use crate::manifest::{MAX_BYTES, PATH};
+
+const DIRECTORY: &str = ".vegapunk";
+const TEMPORARY: &str = ".vegapunk/project.toml.tmp";
+
+/// Reads the manifest's bytes: at most [`MAX_BYTES`] plus one, so that
+/// `manifest::parse` can tell a file that is too large (plan D-02, step 1).
+///
+/// # Errors
+///
+/// [`Error::NoManifest`], [`Error::WrongFileType`] for anything that is not a
+/// directory or a regular file where one is expected, or [`Error::Io`].
+pub fn read_manifest(root: &Path) -> Result<Vec<u8>, Error> {
+    let read_error = |source| Error::Io {
+        action: "read",
+        path: PATH.to_owned(),
+        source,
+    };
+    // Both checks come before anything is opened, so neither a symbolic link
+    // nor a FIFO is ever opened (001-FS-01, 001-FS-03).
+    expect_type(root, DIRECTORY, "a directory", fs::FileType::is_dir)?;
+    expect_type(root, PATH, "a regular file", fs::FileType::is_file)?;
+    let file = fs::File::open(root.join(PATH)).map_err(read_error)?;
+    let kind = file.metadata().map_err(read_error)?.file_type();
+    if !kind.is_file() {
+        return Err(Error::WrongFileType {
+            path: PATH,
+            expected: "a regular file",
+            found: describe(kind),
+        });
+    }
+    let mut contents = Vec::new();
+    file.take(
+        u64::try_from(MAX_BYTES)
+            .unwrap_or(u64::MAX)
+            .saturating_add(1),
+    )
+    .read_to_end(&mut contents)
+    .map_err(read_error)?;
+    Ok(contents)
+}
+
+/// Checks the type of `root/path` without following a symbolic link.
+fn expect_type(
+    root: &Path,
+    path: &'static str,
+    expected: &'static str,
+    is_expected: fn(&fs::FileType) -> bool,
+) -> Result<(), Error> {
+    match fs::symlink_metadata(root.join(path)) {
+        Ok(metadata) if is_expected(&metadata.file_type()) => Ok(()),
+        Ok(metadata) => Err(Error::WrongFileType {
+            path,
+            expected,
+            found: describe(metadata.file_type()),
+        }),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Err(Error::NoManifest),
+        Err(source) => Err(Error::Io {
+            action: "read",
+            path: path.to_owned(),
+            source,
+        }),
+    }
+}
+
+fn describe(kind: fs::FileType) -> &'static str {
+    if kind.is_symlink() {
+        "a symbolic link"
+    } else if kind.is_dir() {
+        "a directory"
+    } else if kind.is_file() {
+        "a regular file"
+    } else if kind.is_fifo() {
+        "a FIFO"
+    } else if kind.is_socket() {
+        "a socket"
+    } else if kind.is_block_device() || kind.is_char_device() {
+        "a device"
+    } else {
+        "something else"
+    }
+}
+
+/// Checks that nothing named `.vegapunk` exists, not even a dangling
+/// symbolic link (001-INI-04).
+///
+/// # Errors
+///
+/// [`Error::AlreadyExists`], or [`Error::Io`] if the check itself fails.
+pub fn ensure_absent(root: &Path) -> Result<(), Error> {
+    match fs::symlink_metadata(root.join(DIRECTORY)) {
+        Ok(_) => Err(Error::AlreadyExists),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(source) => Err(Error::Io {
+            action: "check",
+            path: DIRECTORY.to_owned(),
+            source,
+        }),
+    }
+}
+
+/// What `init` created, so that it can be removed if a later step fails.
+#[must_use = "a created manifest must be kept or undone"]
+#[derive(Debug)]
+pub struct Created {
+    root: PathBuf,
+    /// The file this invocation created inside `.vegapunk`, if any: the
+    /// temporary file until it is renamed, then the manifest.
+    file: Option<&'static str>,
+}
+
+/// Creates `.vegapunk/project.toml` with `contents` (plan D-04, steps 1 to 4).
+/// If any step fails, it removes what it created before returning.
+///
+/// # Errors
+///
+/// [`Error::AlreadyExists`] if `.vegapunk` appeared since it was checked,
+/// [`Error::Io`] for a failed step, or [`Error::LeftBehind`] if clean-up failed too.
+pub fn create_manifest(root: &Path, contents: &[u8]) -> Result<Created, Error> {
+    match fs::create_dir(root.join(DIRECTORY)) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            return Err(Error::AlreadyExists);
+        }
+        Err(source) => {
+            return Err(Error::Io {
+                action: "create",
+                path: DIRECTORY.to_owned(),
+                source,
+            });
+        }
+    }
+    let mut created = Created {
+        root: root.to_path_buf(),
+        file: None,
+    };
+    match publish(root, contents, &mut created.file) {
+        Ok(()) => Ok(created),
+        Err(cause) => Err(match created.undo() {
+            Ok(()) => cause,
+            Err(left) => Error::LeftBehind {
+                cause: Box::new(cause),
+                left,
+            },
+        }),
+    }
+}
+
+/// Plan D-04, steps 2 to 4: write a temporary file, rename it, and sync both
+/// directories, so the manifest is never partial and survives a crash.
+/// `created` records the file that exists at each point, for clean-up.
+fn publish(root: &Path, contents: &[u8], created: &mut Option<&'static str>) -> Result<(), Error> {
+    let step = |action: &'static str, path: &str| {
+        let path = path.to_owned();
+        move |source| Error::Io {
+            action,
+            path,
+            source,
+        }
+    };
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(root.join(TEMPORARY))
+        .map_err(step("create", TEMPORARY))?;
+    *created = Some(TEMPORARY);
+    file.write_all(contents).map_err(step("write", TEMPORARY))?;
+    file.sync_all().map_err(step("write", TEMPORARY))?;
+    fs::rename(root.join(TEMPORARY), root.join(PATH)).map_err(step("rename", TEMPORARY))?;
+    *created = Some(PATH);
+    sync_directory(&root.join(DIRECTORY)).map_err(step("sync", DIRECTORY))?;
+    sync_directory(root).map_err(step("sync", "the project directory"))
+}
+
+fn sync_directory(directory: &Path) -> std::io::Result<()> {
+    fs::File::open(directory)?.sync_all()
+}
+
+impl Created {
+    /// Keeps the manifest: `init` succeeded.
+    pub fn keep(self) {
+        let _ = self;
+    }
+
+    /// Removes the manifest and the `.vegapunk` directory, never recursively
+    /// (001-FS-04).
+    ///
+    /// # Errors
+    ///
+    /// The names of what could not be removed.
+    pub fn undo(self) -> Result<(), Vec<String>> {
+        let mut left = Vec::new();
+        // Only the file this invocation created: a failure before it existed
+        // must not claim that something was left behind.
+        if let Some(file) = self.file {
+            match fs::remove_file(self.root.join(file)) {
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                    left.push(file.to_owned());
+                }
+                _ => {}
+            }
+        }
+        // `remove_dir` removes only an empty directory, so it can never
+        // delete something `init` did not create (001-FS-04).
+        match fs::remove_dir(self.root.join(DIRECTORY)) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                left.push(DIRECTORY.to_owned());
+            }
+            _ => {}
+        }
+        if left.is_empty() { Ok(()) } else { Err(left) }
+    }
+}
+
+/// How much detection may read (001-DET-05).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Limits {
+    /// Directory entries listed, every entry counted.
+    pub entries: usize,
+    /// Bytes read from a file whose contents are checked.
+    pub file_bytes: u64,
+}
+
+/// The limits documented in `docs/project.md`.
+pub const LIMITS: Limits = Limits {
+    entries: 100_000,
+    file_bytes: 1024 * 1024,
+};
+
+/// Directories that are never entered, besides hidden ones (001-DET-01).
+const SKIPPED: &[&[u8]] = &[
+    b"node_modules",
+    b"target",
+    b"vendor",
+    b"dist",
+    b"build",
+    b"__pycache__",
+    b"venv",
+    b"bin",
+    b"obj",
+];
+
+/// Lists the markers below `root`, within `limits` (plan D-05).
+///
+/// # Errors
+///
+/// Only when `root` itself cannot be listed: then detection has nothing to
+/// report (001-DET-05).
+pub fn walk(root: &Path, limits: &Limits) -> Result<Listing, Error> {
+    let mut listing = Listing::default();
+    let mut remaining = limits.entries;
+    let mut pending = vec![RelPath::root()];
+    while let Some(directory) = pending.pop() {
+        let entries = match list(&absolute(root, &directory), remaining, directory.is_root()) {
+            Listed::Entries(entries) => entries,
+            Listed::OverBudget => {
+                listing.gaps.push(Gap {
+                    kind: GapKind::EntryLimit,
+                    path: directory,
+                });
+                break;
+            }
+            Listed::Failed(source, _) if directory.is_root() => {
+                return Err(Error::Io {
+                    action: "list",
+                    path: "the project directory".to_owned(),
+                    source,
+                });
+            }
+            Listed::Failed(_, listed) => {
+                // The entries listed before the failure were work done, so
+                // they count, even though none of them is used.
+                remaining = remaining.saturating_sub(listed);
+                listing.gaps.push(Gap {
+                    kind: GapKind::Unreadable,
+                    path: directory,
+                });
+                continue;
+            }
+        };
+        remaining = remaining.saturating_sub(entries.len());
+        let mut subdirectories = Vec::new();
+        for entry in entries {
+            let path = join(&directory, &entry.name);
+            match entry.kind {
+                EntryKind::Directory if !skipped(&entry.name) => subdirectories.push(path),
+                EntryKind::File if is_marker(&entry.name) => {
+                    if directory.is_root() {
+                        read_root_file(root, &entry.name, limits, &mut listing);
+                    }
+                    listing.markers.push(path);
+                }
+                _ => {}
+            }
+        }
+        // Visit subdirectories in sorted order: the stack pops the last first.
+        pending.extend(subdirectories.into_iter().rev());
+    }
+    Ok(listing)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EntryKind {
+    Directory,
+    File,
+    Other,
+}
+
+struct Entry {
+    name: Vec<u8>,
+    kind: EntryKind,
+}
+
+enum Listed {
+    /// Every entry, sorted by name bytes.
+    Entries(Vec<Entry>),
+    /// The directory has more entries than the budget left.
+    OverBudget,
+    /// Listing failed, at the start or partway, after listing this many entries.
+    Failed(std::io::Error, usize),
+}
+
+/// Lists a whole directory, or nothing: a partial listing would depend on the
+/// order the operating system returns entries in. To learn that a directory
+/// has more entries than `budget`, it reads one more.
+///
+/// In the project directory, `.vegapunk` is not counted: `init` reports a
+/// detection made before creating it, and `project` must find the same.
+fn list(directory: &Path, budget: usize, is_root: bool) -> Listed {
+    match fs::read_dir(directory) {
+        Ok(reader) => collect(
+            reader.map(|entry| {
+                entry.map(|entry| {
+                    // `DirEntry::file_type` does not follow symbolic links.
+                    let kind = entry.file_type().map(|kind| {
+                        if kind.is_dir() {
+                            EntryKind::Directory
+                        } else if kind.is_file() {
+                            EntryKind::File
+                        } else {
+                            EntryKind::Other
+                        }
+                    });
+                    (entry.file_name().into_vec(), kind)
+                })
+            }),
+            budget,
+            is_root,
+        ),
+        Err(error) => Listed::Failed(error, 0),
+    }
+}
+
+/// A listed name and its type, or the error reading the type.
+type RawEntry = (Vec<u8>, std::io::Result<EntryKind>);
+
+/// The counting part of [`list`], apart from the filesystem so that tests
+/// can inject errors.
+fn collect(
+    raw: impl Iterator<Item = std::io::Result<RawEntry>>,
+    budget: usize,
+    is_root: bool,
+) -> Listed {
+    let mut entries = Vec::new();
+    let mut listed = 0;
+    let mut failure = None;
+    for entry in raw {
+        let (name, kind) = match entry {
+            Ok(entry) => entry,
+            // The listing itself broke off: nothing after it can be read.
+            Err(error) => return Listed::Failed(error, listed),
+        };
+        if is_root && name == DIRECTORY.as_bytes() {
+            continue;
+        }
+        if listed == budget {
+            return Listed::OverBudget;
+        }
+        listed += 1;
+        match kind {
+            Ok(kind) => entries.push(Entry { name, kind }),
+            // The directory fails, but listing goes on, so that the budget it
+            // uses does not depend on where this entry came (001-DET-06).
+            Err(error) => {
+                failure.get_or_insert(error);
+            }
+        }
+    }
+    if let Some(error) = failure {
+        return Listed::Failed(error, listed);
+    }
+    entries.sort_by(|a, b| a.name.cmp(&b.name));
+    Listed::Entries(entries)
+}
+
+fn skipped(name: &[u8]) -> bool {
+    name.starts_with(b".") || SKIPPED.contains(&name)
+}
+
+fn join(directory: &RelPath, name: &[u8]) -> RelPath {
+    if directory.is_root() {
+        RelPath::from_bytes(name.to_vec())
+    } else {
+        let mut path = directory.as_bytes().to_vec();
+        path.push(b'/');
+        path.extend_from_slice(name);
+        RelPath::from_bytes(path)
+    }
+}
+
+fn absolute(root: &Path, path: &RelPath) -> PathBuf {
+    if path.is_root() {
+        root.to_path_buf()
+    } else {
+        root.join(OsStr::from_bytes(path.as_bytes()))
+    }
+}
+
+/// Reads a root `Cargo.toml` or `package.json` by the exact name the listing
+/// returned, or records why it could not.
+fn read_root_file(root: &Path, name: &[u8], limits: &Limits, listing: &mut Listing) {
+    let file = match name {
+        b"Cargo.toml" => RootFile::CargoToml,
+        b"package.json" => RootFile::PackageJson,
+        _ => return,
+    };
+    let gap = |kind| Gap {
+        kind,
+        path: RelPath::from_bytes(name.to_vec()),
+    };
+    match read_limited(&root.join(OsStr::from_bytes(name)), limits.file_bytes) {
+        Ok(Some(contents)) => listing.root_files.push((file, contents)),
+        Ok(None) => listing.gaps.push(gap(GapKind::TooLarge)),
+        Err(_) => listing.gaps.push(gap(GapKind::Unreadable)),
+    }
+}
+
+/// Reads a regular file of at most `limit` bytes: `None` if it is larger.
+/// The file type is checked on the opened handle.
+fn read_limited(path: &Path, limit: u64) -> std::io::Result<Option<Vec<u8>>> {
+    let file = fs::File::open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(std::io::Error::other("not a regular file"));
+    }
+    let mut contents = Vec::new();
+    file.take(limit.saturating_add(1))
+        .read_to_end(&mut contents)?;
+    if u64::try_from(contents.len()).unwrap_or(u64::MAX) > limit {
+        Ok(None)
+    } else {
+        Ok(Some(contents))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::Command;
+
+    use proptest::prelude::*;
+
+    use super::*;
+    use crate::detect::analyze;
+
+    const LARGE: Limits = Limits {
+        entries: 1_000,
+        file_bytes: 1024,
+    };
+
+    fn make(root: &Path, files: &[&str]) {
+        for file in files {
+            let path = root.join(file);
+            fs::create_dir_all(path.parent().expect("a parent")).expect("a directory");
+            fs::write(&path, b"").expect("a file");
+        }
+    }
+
+    fn markers(listing: &Listing) -> Vec<String> {
+        listing.markers.iter().map(RelPath::display).collect()
+    }
+
+    fn gap(kind: GapKind, at: &str) -> Gap {
+        Gap {
+            kind,
+            path: RelPath::from_bytes(at.as_bytes().to_vec()),
+        }
+    }
+
+    fn mkfifo(path: &Path) {
+        let status = Command::new("mkfifo")
+            .arg(path)
+            .status()
+            .expect("mkfifo runs");
+        assert!(status.success());
+    }
+
+    #[test]
+    fn det_01_markers_are_listed_in_walk_order() {
+        let dir = tempfile::tempdir().unwrap();
+        make(
+            dir.path(),
+            &["b/go.mod", "Cargo.toml", "a/package.json", "README.md"],
+        );
+        let listing = walk(dir.path(), &LARGE).unwrap();
+        assert_eq!(
+            markers(&listing),
+            ["Cargo.toml", "a/package.json", "b/go.mod"]
+        );
+        assert!(listing.gaps.is_empty());
+    }
+
+    #[test]
+    fn det_01_symlinks_are_not_followed() {
+        let dir = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        make(outside.path(), &["Cargo.toml"]);
+        std::os::unix::fs::symlink(outside.path(), dir.path().join("linked")).unwrap();
+        std::os::unix::fs::symlink(dir.path(), dir.path().join("loop")).unwrap();
+        std::os::unix::fs::symlink(
+            outside.path().join("Cargo.toml"),
+            dir.path().join("Cargo.toml"),
+        )
+        .unwrap();
+        let listing = walk(dir.path(), &LARGE).unwrap();
+        assert_eq!(listing, Listing::default());
+    }
+
+    #[test]
+    fn det_01_hidden_and_listed_dirs_are_skipped() {
+        let dir = tempfile::tempdir().unwrap();
+        make(
+            dir.path(),
+            &[
+                ".git/Cargo.toml",
+                "node_modules/x/package.json",
+                "target/Cargo.toml",
+                "vendor/go.mod",
+                "dist/package.json",
+                "build/package.json",
+                "__pycache__/setup.py",
+                "venv/pyproject.toml",
+                "bin/Cargo.toml",
+                "obj/App.csproj",
+                "src/.hidden/go.mod",
+                ".github/Dockerfile",
+            ],
+        );
+        let listing = walk(dir.path(), &LARGE).unwrap();
+        assert_eq!(listing, Listing::default());
+    }
+
+    #[test]
+    fn det_01_hidden_files_are_still_examined() {
+        let dir = tempfile::tempdir().unwrap();
+        make(dir.path(), &[".tf", "x/.tf"]);
+        assert!(walk(dir.path(), &LARGE).unwrap().markers.is_empty());
+    }
+
+    #[test]
+    fn det_01_deep_markers_are_found() {
+        let dir = tempfile::tempdir().unwrap();
+        make(dir.path(), &["a/b/c/d/e/f/Cargo.toml"]);
+        let listing = walk(dir.path(), &LARGE).unwrap();
+        assert_eq!(markers(&listing), ["a/b/c/d/e/f/Cargo.toml"]);
+    }
+
+    #[test]
+    fn det_02_only_regular_files_are_markers() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir(dir.path().join("package.json")).unwrap();
+        mkfifo(&dir.path().join("Cargo.toml"));
+        let listing = walk(dir.path(), &LARGE).unwrap();
+        assert_eq!(listing, Listing::default());
+    }
+
+    #[test]
+    fn det_05_budget_counts_skipped_entries() {
+        let dir = tempfile::tempdir().unwrap();
+        make(dir.path(), &[".git/x", "node_modules/x", "a/Cargo.toml"]);
+        let limits = Limits {
+            entries: 3,
+            ..LARGE
+        };
+        let listing = walk(dir.path(), &limits).unwrap();
+        assert!(listing.markers.is_empty());
+        assert_eq!(listing.gaps, [gap(GapKind::EntryLimit, "a")]);
+    }
+
+    fn good(name: &str) -> std::io::Result<RawEntry> {
+        Ok((name.as_bytes().to_vec(), Ok(EntryKind::File)))
+    }
+
+    fn broken(name: &str) -> std::io::Result<RawEntry> {
+        Ok((
+            name.as_bytes().to_vec(),
+            Err(std::io::Error::other("vanished")),
+        ))
+    }
+
+    #[test]
+    fn det_06_an_entry_whose_type_fails_counts_wherever_it_comes() {
+        // The budget a failing directory uses must not depend on where the
+        // bad entry came in the listing (001-DET-06).
+        for order in [
+            [broken("x"), good("a"), good("b")],
+            [good("a"), broken("x"), good("b")],
+            [good("a"), good("b"), broken("x")],
+        ] {
+            assert!(matches!(
+                collect(order.into_iter(), 10, false),
+                Listed::Failed(_, 3)
+            ));
+        }
+        for order in [
+            [broken("x"), good("a"), good("b")],
+            [good("a"), good("b"), broken("x")],
+        ] {
+            assert!(matches!(
+                collect(order.into_iter(), 2, false),
+                Listed::OverBudget
+            ));
+        }
+    }
+
+    #[test]
+    fn det_05_own_directory_does_not_count() {
+        // `init` reports a detection made before `.vegapunk` exists; `project`
+        // must see the same result afterwards (AC-006).
+        let dir = tempfile::tempdir().unwrap();
+        make(dir.path(), &["Cargo.toml", "a/package.json"]);
+        let limits = Limits {
+            entries: 3,
+            ..LARGE
+        };
+        let before = walk(dir.path(), &limits).unwrap();
+        assert!(before.gaps.is_empty());
+        make(dir.path(), &[".vegapunk/project.toml"]);
+        assert_eq!(walk(dir.path(), &limits).unwrap(), before);
+    }
+
+    #[test]
+    fn det_05_budget_allows_exactly_the_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        make(dir.path(), &["node_modules/x", "a/Cargo.toml"]);
+        let limits = Limits {
+            entries: 3,
+            ..LARGE
+        };
+        let listing = walk(dir.path(), &limits).unwrap();
+        assert_eq!(markers(&listing), ["a/Cargo.toml"]);
+        assert!(listing.gaps.is_empty());
+    }
+
+    #[test]
+    fn det_05_directory_over_budget_contributes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut files: Vec<String> = (0..9).map(|n| format!("big/file{n}")).collect();
+        files.push("big/Cargo.toml".to_owned());
+        files.push("zzz/Cargo.toml".to_owned());
+        make(
+            dir.path(),
+            &files.iter().map(String::as_str).collect::<Vec<_>>(),
+        );
+        let limits = Limits {
+            entries: 5,
+            ..LARGE
+        };
+        let listing = walk(dir.path(), &limits).unwrap();
+        assert!(listing.markers.is_empty(), "{:?}", markers(&listing));
+        assert_eq!(listing.gaps, [gap(GapKind::EntryLimit, "big")]);
+    }
+
+    #[test]
+    fn det_05_root_over_budget_contributes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        make(dir.path(), &["Cargo.toml", "a", "b", "c", "d", "e"]);
+        fs::write(
+            dir.path().join("Cargo.toml"),
+            "[workspace]\nmembers = [\"a\"]\n",
+        )
+        .unwrap();
+        let limits = Limits {
+            entries: 3,
+            ..LARGE
+        };
+        let listing = walk(dir.path(), &limits).unwrap();
+        assert_eq!(
+            listing,
+            Listing {
+                gaps: vec![gap(GapKind::EntryLimit, ".")],
+                ..Listing::default()
+            }
+        );
+    }
+
+    #[test]
+    fn det_05_unreadable_directory_is_a_gap() {
+        let dir = tempfile::tempdir().unwrap();
+        make(dir.path(), &["secret/Cargo.toml", "z/go.mod"]);
+        let secret = dir.path().join("secret");
+        fs::set_permissions(&secret, fs::Permissions::from_mode(0o000)).unwrap();
+        let readable = fs::read_dir(&secret).is_ok();
+        let listing = walk(dir.path(), &LARGE);
+        fs::set_permissions(&secret, fs::Permissions::from_mode(0o755)).unwrap();
+        if readable {
+            eprintln!("skipped: permissions do not stop this user (root?)");
+            return;
+        }
+        let listing = listing.unwrap();
+        assert_eq!(markers(&listing), ["z/go.mod"]);
+        assert_eq!(listing.gaps, [gap(GapKind::Unreadable, "secret")]);
+    }
+
+    #[test]
+    fn det_05_unlistable_root_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("missing");
+        let error = walk(&missing, &LARGE).unwrap_err();
+        assert!(
+            matches!(error, Error::Io { action: "list", ref path, .. } if path == "the project directory"),
+            "{error:?}"
+        );
+    }
+
+    #[test]
+    fn det_05_root_files_are_read_within_the_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        make(dir.path(), &["a/Cargo.toml", "a/package.json"]);
+        fs::write(dir.path().join("Cargo.toml"), "[package]\n").unwrap();
+        fs::write(dir.path().join("package.json"), "{}").unwrap();
+        let listing = walk(dir.path(), &LARGE).unwrap();
+        assert_eq!(
+            listing.root_files,
+            [
+                (RootFile::CargoToml, b"[package]\n".to_vec()),
+                (RootFile::PackageJson, b"{}".to_vec()),
+            ]
+        );
+    }
+
+    #[test]
+    fn det_05_root_files_over_the_size_limit_are_a_gap() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("Cargo.toml"), [b'#'; 9]).unwrap();
+        fs::write(dir.path().join("package.json"), [b' '; 8]).unwrap();
+        let limits = Limits {
+            file_bytes: 8,
+            ..LARGE
+        };
+        let listing = walk(dir.path(), &limits).unwrap();
+        assert_eq!(markers(&listing), ["Cargo.toml", "package.json"]);
+        assert_eq!(listing.root_files, [(RootFile::PackageJson, vec![b' '; 8])]);
+        assert_eq!(listing.gaps, [gap(GapKind::TooLarge, "Cargo.toml")]);
+    }
+
+    #[test]
+    fn det_05_unreadable_root_file_is_a_gap() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("package.json");
+        fs::write(&file, "{}").unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o000)).unwrap();
+        let readable = fs::read(&file).is_ok();
+        let listing = walk(dir.path(), &LARGE).unwrap();
+        if readable {
+            eprintln!("skipped: permissions do not stop this user (root?)");
+            return;
+        }
+        assert_eq!(markers(&listing), ["package.json"]);
+        assert!(listing.root_files.is_empty());
+        assert_eq!(listing.gaps, [gap(GapKind::Unreadable, "package.json")]);
+    }
+
+    #[test]
+    fn det_05_nested_root_file_names_are_not_read() {
+        let dir = tempfile::tempdir().unwrap();
+        make(dir.path(), &["a/Cargo.toml"]);
+        assert!(walk(dir.path(), &LARGE).unwrap().root_files.is_empty());
+    }
+
+    #[test]
+    fn det_06_case_insensitive_names_are_not_read_as_markers() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("cargo.toml"),
+            "[workspace]\nmembers = [\"a\"]\n",
+        )
+        .unwrap();
+        let listing = walk(dir.path(), &LARGE).unwrap();
+        assert_eq!(listing, Listing::default());
+    }
+
+    fn tree(root: &Path) -> Vec<String> {
+        let mut entries = Vec::new();
+        let mut pending = vec![root.to_path_buf()];
+        while let Some(directory) = pending.pop() {
+            for entry in fs::read_dir(&directory).unwrap() {
+                let path = entry.unwrap().path();
+                let relative = path.strip_prefix(root).unwrap().display().to_string();
+                if fs::symlink_metadata(&path).unwrap().is_dir() {
+                    entries.push(format!("{relative}/"));
+                    pending.push(path);
+                } else {
+                    entries.push(relative);
+                }
+            }
+        }
+        entries.sort();
+        entries
+    }
+
+    fn wrong_type(error: &Error) -> Option<(&'static str, &'static str, &'static str)> {
+        match error {
+            Error::WrongFileType {
+                path,
+                expected,
+                found,
+            } => Some((path, expected, found)),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn s001_cli_04_files_module_starts_no_process_and_uses_no_network() {
+        // The lint exemption at the top of this module also covers the
+        // process and network bans of clippy.toml (001-CLI-04).
+        let source = include_str!("files.rs");
+        // Everything except this test module, wherever other test-only items are.
+        let marker = "#[cfg(test)]\nmod tests {";
+        assert_eq!(source.matches(marker).count(), 1);
+        // Code after the test module would escape this scan. Clippy's
+        // items-after-test-module lint, an error under `-D warnings`, forbids
+        // such code, so this module must never silence that lint or its group.
+        let lint = concat!("items_after", "_test_module");
+        assert!(!source.contains(lint), "src/files.rs silences {lint}");
+        let group = concat!("clippy::", "style");
+        assert!(!source.contains(group), "src/files.rs silences {group}");
+        let code = source.split(marker).next().unwrap_or(source);
+        for banned in [
+            "process::",
+            "Command",
+            "abort",
+            "net::",
+            "TcpStream",
+            "TcpListener",
+            "UdpSocket",
+            "UnixStream",
+            "UnixListener",
+            "UnixDatagram",
+            "to_socket_addrs",
+        ] {
+            assert!(!code.contains(banned), "src/files.rs names {banned}");
+        }
+    }
+
+    #[test]
+    fn fs_01_devices_are_named() {
+        let null = fs::symlink_metadata("/dev/null").unwrap();
+        assert_eq!(describe(null.file_type()), "a device");
+    }
+
+    #[test]
+    fn det_05_limits_match_the_documentation() {
+        assert_eq!(
+            LIMITS,
+            Limits {
+                entries: 100_000,
+                file_bytes: 1_048_576,
+            }
+        );
+    }
+
+    /// Runs `check` with `dir`'s permissions set to `mode`, then restores them.
+    /// `None` if permissions do not stop this user (root).
+    fn with_mode<T>(dir: &Path, mode: u32, check: impl FnOnce() -> T) -> Option<T> {
+        fs::set_permissions(dir, fs::Permissions::from_mode(mode)).unwrap();
+        let blocked = fs::symlink_metadata(dir.join("probe"))
+            .is_err_and(|error| error.kind() == std::io::ErrorKind::PermissionDenied);
+        let result = check();
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o755)).unwrap();
+        if blocked {
+            Some(result)
+        } else {
+            eprintln!("skipped: permissions do not stop this user (root?)");
+            None
+        }
+    }
+
+    #[test]
+    fn prj_04_unsearchable_vegapunk_dir_is_an_io_error() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir(dir.path().join(".vegapunk")).unwrap();
+        fs::write(dir.path().join(PATH), "schema = 0\n").unwrap();
+        let vegapunk = dir.path().join(".vegapunk");
+        if let Some(result) = with_mode(&vegapunk, 0o000, || read_manifest(dir.path())) {
+            let error = result.unwrap_err();
+            assert!(
+                matches!(error, Error::Io { action: "read", .. }),
+                "{error:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn ini_04_failed_check_is_an_error() {
+        let parent = tempfile::tempdir().unwrap();
+        let root = parent.path().join("project");
+        fs::create_dir(&root).unwrap();
+        if let Some(result) = with_mode(&root, 0o000, || ensure_absent(&root)) {
+            let error = result.unwrap_err();
+            assert!(
+                matches!(
+                    error,
+                    Error::Io {
+                        action: "check",
+                        ..
+                    }
+                ),
+                "{error:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn fs_04_undo_names_files_it_could_not_remove() {
+        let dir = tempfile::tempdir().unwrap();
+        let created = create_manifest(dir.path(), b"schema = 0\n").unwrap();
+        fs::remove_file(dir.path().join(PATH)).unwrap();
+        fs::create_dir(dir.path().join(PATH)).unwrap();
+        assert_eq!(
+            created.undo(),
+            Err(vec![PATH.to_owned(), ".vegapunk".to_owned()])
+        );
+    }
+
+    #[test]
+    fn fs_04_undo_tolerates_entries_already_gone() {
+        let dir = tempfile::tempdir().unwrap();
+        let created = create_manifest(dir.path(), b"schema = 0\n").unwrap();
+        fs::remove_file(dir.path().join(PATH)).unwrap();
+        fs::remove_dir(dir.path().join(".vegapunk")).unwrap();
+        assert_eq!(created.undo(), Ok(()));
+    }
+
+    #[test]
+    fn fs_01_symlinked_manifest_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        fs::write(outside.path().join("project.toml"), "schema = 0\n").unwrap();
+        fs::create_dir(dir.path().join(".vegapunk")).unwrap();
+        std::os::unix::fs::symlink(
+            outside.path().join("project.toml"),
+            dir.path().join(".vegapunk/project.toml"),
+        )
+        .unwrap();
+        let error = read_manifest(dir.path()).unwrap_err();
+        assert_eq!(
+            wrong_type(&error),
+            Some((
+                ".vegapunk/project.toml",
+                "a regular file",
+                "a symbolic link"
+            ))
+        );
+    }
+
+    #[test]
+    fn fs_01_symlinked_vegapunk_dir_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        fs::write(outside.path().join("project.toml"), "schema = 0\n").unwrap();
+        std::os::unix::fs::symlink(outside.path(), dir.path().join(".vegapunk")).unwrap();
+        let error = read_manifest(dir.path()).unwrap_err();
+        assert_eq!(
+            wrong_type(&error),
+            Some((".vegapunk", "a directory", "a symbolic link"))
+        );
+    }
+
+    #[test]
+    fn fs_01_file_named_vegapunk_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join(".vegapunk"), "").unwrap();
+        let error = read_manifest(dir.path()).unwrap_err();
+        assert_eq!(
+            wrong_type(&error),
+            Some((".vegapunk", "a directory", "a regular file"))
+        );
+    }
+
+    #[test]
+    fn fs_03_fifo_manifest_is_refused_without_blocking() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir(dir.path().join(".vegapunk")).unwrap();
+        mkfifo(&dir.path().join(".vegapunk/project.toml"));
+        let error = read_manifest(dir.path()).unwrap_err();
+        assert_eq!(
+            wrong_type(&error),
+            Some((".vegapunk/project.toml", "a regular file", "a FIFO"))
+        );
+    }
+
+    #[test]
+    fn fs_01_directory_at_manifest_path_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".vegapunk/project.toml")).unwrap();
+        let error = read_manifest(dir.path()).unwrap_err();
+        assert_eq!(
+            wrong_type(&error),
+            Some((".vegapunk/project.toml", "a regular file", "a directory"))
+        );
+    }
+
+    #[test]
+    fn prj_04_missing_manifest() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(matches!(read_manifest(dir.path()), Err(Error::NoManifest)));
+        fs::create_dir(dir.path().join(".vegapunk")).unwrap();
+        assert!(matches!(read_manifest(dir.path()), Err(Error::NoManifest)));
+    }
+
+    #[test]
+    fn man_01_read_returns_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir(dir.path().join(".vegapunk")).unwrap();
+        fs::write(dir.path().join(PATH), "schema = 0\n").unwrap();
+        assert_eq!(read_manifest(dir.path()).unwrap(), b"schema = 0\n");
+    }
+
+    #[test]
+    fn man_01_read_stops_after_the_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir(dir.path().join(".vegapunk")).unwrap();
+        fs::write(dir.path().join(PATH), vec![b'#'; 1024 * 1024]).unwrap();
+        assert_eq!(read_manifest(dir.path()).unwrap().len(), MAX_BYTES + 1);
+    }
+
+    #[test]
+    fn ini_04_anything_named_vegapunk_blocks() {
+        let empty = tempfile::tempdir().unwrap();
+        assert!(ensure_absent(empty.path()).is_ok());
+
+        let directory = tempfile::tempdir().unwrap();
+        fs::create_dir(directory.path().join(".vegapunk")).unwrap();
+        let file = tempfile::tempdir().unwrap();
+        fs::write(file.path().join(".vegapunk"), "").unwrap();
+        let dangling = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink(
+            dangling.path().join("missing"),
+            dangling.path().join(".vegapunk"),
+        )
+        .unwrap();
+        for dir in [&directory, &file, &dangling] {
+            assert!(matches!(
+                ensure_absent(dir.path()),
+                Err(Error::AlreadyExists)
+            ));
+        }
+    }
+
+    #[test]
+    fn ini_05_creates_exactly_two_entries() {
+        let dir = tempfile::tempdir().unwrap();
+        let created = create_manifest(dir.path(), b"schema = 0\n").unwrap();
+        assert_eq!(tree(dir.path()), [".vegapunk/", ".vegapunk/project.toml"]);
+        assert_eq!(fs::read(dir.path().join(PATH)).unwrap(), b"schema = 0\n");
+        drop(created);
+    }
+
+    #[test]
+    fn ini_05_create_refuses_an_existing_dir() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir(dir.path().join(".vegapunk")).unwrap();
+        fs::write(dir.path().join(".vegapunk/keep"), "x").unwrap();
+        let error = create_manifest(dir.path(), b"schema = 0\n").unwrap_err();
+        assert!(matches!(error, Error::AlreadyExists), "{error:?}");
+        assert_eq!(tree(dir.path()), [".vegapunk/", ".vegapunk/keep"]);
+    }
+
+    #[test]
+    fn fs_04_undo_leaves_an_empty_tree() {
+        let dir = tempfile::tempdir().unwrap();
+        let created = create_manifest(dir.path(), b"schema = 0\n").unwrap();
+        assert_eq!(created.undo(), Ok(()));
+        assert!(tree(dir.path()).is_empty());
+    }
+
+    #[test]
+    fn fs_04_undo_removes_only_what_it_created() {
+        let dir = tempfile::tempdir().unwrap();
+        let created = create_manifest(dir.path(), b"schema = 0\n").unwrap();
+        fs::write(dir.path().join(".vegapunk/other.txt"), "keep").unwrap();
+        assert_eq!(created.undo(), Err(vec![".vegapunk".to_owned()]));
+        assert_eq!(tree(dir.path()), [".vegapunk/", ".vegapunk/other.txt"]);
+    }
+
+    #[test]
+    fn ini_06_failed_creation_leaves_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o555)).unwrap();
+        let writable = fs::create_dir(dir.path().join("probe")).is_ok();
+        let result = create_manifest(dir.path(), b"schema = 0\n");
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o755)).unwrap();
+        if writable {
+            eprintln!("skipped: permissions do not stop this user (root?)");
+            return;
+        }
+        let error = result.unwrap_err();
+        assert!(
+            matches!(
+                error,
+                Error::Io {
+                    action: "create",
+                    ..
+                }
+            ),
+            "{error:?}"
+        );
+        assert!(tree(dir.path()).is_empty());
+    }
+
+    const POOL: &[&str] = &[
+        "Cargo.toml",
+        "package.json",
+        "pnpm-workspace.yaml",
+        "a/package.json",
+        "a/tsconfig.json",
+        "a/b/c/go.mod",
+        "-x/Cargo.toml",
+        "x/main.tf",
+        "x/vars.tf",
+        "node_modules/y/package.json",
+        ".git/Cargo.toml",
+        "z/README.md",
+    ];
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(16))]
+
+        #[test]
+        fn det_06_creation_order_does_not_change_the_listing(
+            first in prop::sample::subsequence(POOL.to_vec(), 0..=POOL.len()).prop_shuffle(),
+            seed in any::<u64>(),
+        ) {
+            let mut second = first.clone();
+            // A different creation order from the same files.
+            second.rotate_left(usize::try_from(seed % (first.len() as u64 + 1)).unwrap_or(0));
+            second.reverse();
+            let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+            make(a.path(), &first);
+            make(b.path(), &second);
+            let (listing_a, listing_b) = (walk(a.path(), &LARGE).unwrap(), walk(b.path(), &LARGE).unwrap());
+            prop_assert_eq!(analyze(&listing_a), analyze(&listing_b));
+            prop_assert_eq!(listing_a, listing_b);
+        }
+    }
+}

@@ -1,0 +1,5 @@
+# Vegapunk project manifest. Format: docs/project.md in the Vegapunk repository.
+schema = 0
+
+[project]
+name = "vegapunk"

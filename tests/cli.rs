@@ -5,9 +5,10 @@
 //! empty environment (000-ROB-04); see `vegapunk()` for the one variable kept
 //! under coverage tools, and the color test for the variables it adds.
 
-// These tests start the binary under test; the ban on starting processes
-// (clippy.toml) applies to Vegapunk itself, not to its tests.
-#![allow(clippy::disallowed_types)]
+// These tests start the binary under test and prepare its working directory.
+// The bans on starting processes and on file access (clippy.toml) apply to
+// Vegapunk itself, not to its tests.
+#![allow(clippy::disallowed_types, clippy::disallowed_methods)]
 
 use std::ffi::OsString;
 use std::process::{Command, Output};
@@ -192,7 +193,7 @@ fn cli_04_usage_error_has_the_documented_layout() {
         text(&output.stderr),
         "error: unexpected argument '--frobnicate' found\n\
          \n\
-         Usage: vegapunk\n\
+         Usage: vegapunk [COMMAND]\n\
          \n\
          For more information, try '--help'.\n"
     );
@@ -280,14 +281,85 @@ fn cli_06_control_characters_in_arguments_are_escaped_in_errors() {
 }
 
 #[test]
-fn cli_06_tabs_in_arguments_are_kept_in_errors() {
+fn s001_cli_05_tabs_are_escaped() {
+    // Replaces Spec 000's test that tabs were kept: 001-CLI-05 escapes every
+    // control character, which still satisfies 000-CLI-06.
     let output = run(["a\tb"]);
     assert_usage_error(&output);
     assert!(
-        text(&output.stderr).contains("'a\tb'"),
+        text(&output.stderr).contains("'a\\tb'"),
         "stderr: {:?}",
         text(&output.stderr)
     );
+    assert!(!text(&output.stderr).contains('\t'));
+}
+
+#[test]
+fn s001_cli_05_newline_cannot_forge_a_line() {
+    let output = run(["--help=\nerror: forged"]);
+    assert_usage_error(&output);
+    let stderr = text(&output.stderr);
+    assert!(
+        !stderr.lines().any(|line| line.starts_with("error: forged")),
+        "stderr: {stderr}"
+    );
+    assert!(stderr.contains("\\nerror: forged"), "stderr: {stderr}");
+}
+
+#[test]
+fn s001_cli_05_newline_in_layout_is_escaped() {
+    let output = run(["init", "--layout", "x\ny"]);
+    assert_usage_error(&output);
+    let stderr = text(&output.stderr);
+    assert!(
+        !stderr.lines().any(|line| line.starts_with('y')),
+        "stderr: {stderr}"
+    );
+    assert!(stderr.contains("x\\ny"), "stderr: {stderr}");
+}
+
+#[test]
+fn s001_cli_05_backslash_name_keeps_the_original_outcome() {
+    // A backslash is valid in --name, so escaping must not decide the outcome.
+    let output = run(["init", "--name", "a\\nb", "--bogus\u{7}"]);
+    assert_usage_error(&output);
+    let stderr = text(&output.stderr);
+    assert!(stderr.contains("--bogus\\u{7}"), "stderr: {stderr}");
+    assert!(!has_control(&output.stderr), "stderr: {stderr:?}");
+}
+
+#[test]
+fn s001_cli_05_invalid_utf8_with_control_characters_is_escaped() {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStringExt;
+        let output = run([OsString::from_vec(b"\xff\nerror: forged".to_vec())]);
+        assert_usage_error(&output);
+        let stderr = text(&output.stderr);
+        assert!(
+            !stderr.lines().any(|line| line.starts_with("error: forged")),
+            "stderr: {stderr}"
+        );
+    }
+}
+
+#[test]
+fn s001_cli_01_no_help_command() {
+    assert_usage_error(&run(["help"]));
+    assert_usage_error(&run(["help", "init"]));
+}
+
+#[test]
+fn s001_cli_01_version_only_at_top_level() {
+    assert_usage_error(&run(["init", "--version"]));
+    assert_eq!(run(["--version"]).status.code(), Some(0));
+}
+
+#[test]
+fn s001_cli_01_help_after_invalid_name() {
+    let output = run(["init", "--name", " x", "--help"]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    assert!(text(&output.stdout).contains("Usage: vegapunk init"));
 }
 
 #[cfg(target_os = "linux")]
@@ -419,6 +491,8 @@ proptest! {
     /// and tab, and leaves the working directory unchanged.
     #[test]
     fn rob_01_rob_03_cli_05_arbitrary_arguments(args in prop::collection::vec(argument(), 0..6)) {
+        // Commands have side effects or need a manifest; Spec 001's tests cover them.
+        prop_assume!(!args.iter().any(|arg| arg == "init" || arg == "project"));
         let workdir = tempfile::tempdir().expect("a temporary directory");
         let output = vegapunk()
             .args(&args)

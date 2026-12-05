@@ -4,6 +4,8 @@ allow-expect-in-tests = true
 
 # Vegapunk has no network access and starts no processes (docs/security.md).
 # Allowing either is a deliberate decision recorded in an ADR, not a side effect.
+# File access is confined to src/files.rs (Spec 001 plan D-10). The lint covers
+# the entry points listed here; review covers the rest.
 disallowed-types = [
     { path = "std::net::TcpListener", reason = "No network access until an ADR allows it" },
     { path = "std::net::TcpStream", reason = "No network access until an ADR allows it" },
@@ -12,8 +14,47 @@ disallowed-types = [
     { path = "std::os::unix::net::UnixListener", reason = "No sockets until an ADR allows them" },
     { path = "std::os::unix::net::UnixStream", reason = "No sockets until an ADR allows them" },
     { path = "std::process::Command", reason = "No child processes until R07 defines the execution policy" },
+    { path = "std::fs::File", reason = "File access goes through src/files.rs (Spec 001 plan D-10)" },
+    { path = "std::fs::OpenOptions", reason = "File access goes through src/files.rs (Spec 001 plan D-10)" },
+    { path = "std::fs::DirBuilder", reason = "File access goes through src/files.rs (Spec 001 plan D-10)" },
+    { path = "std::fs::ReadDir", reason = "File access goes through src/files.rs (Spec 001 plan D-10)" },
+    { path = "std::fs::DirEntry", reason = "File access goes through src/files.rs (Spec 001 plan D-10)" },
 ]
 disallowed-methods = [
     { path = "std::process::abort", reason = "Exit only through `Status` (docs/cli.md)" },
     { path = "std::net::ToSocketAddrs::to_socket_addrs", reason = "No name resolution until an ADR allows network access" },
+    { path = "std::fs::canonicalize", reason = "File access goes through src/files.rs (Spec 001 plan D-10)" },
+    { path = "std::fs::copy", reason = "File access goes through src/files.rs (Spec 001 plan D-10)" },
+    { path = "std::fs::create_dir", reason = "File access goes through src/files.rs (Spec 001 plan D-10)" },
+    { path = "std::fs::create_dir_all", reason = "File access goes through src/files.rs (Spec 001 plan D-10)" },
+    { path = "std::fs::exists", reason = "File access goes through src/files.rs (Spec 001 plan D-10)" },
+    { path = "std::fs::hard_link", reason = "File access goes through src/files.rs (Spec 001 plan D-10)" },
+    { path = "std::fs::metadata", reason = "File access goes through src/files.rs (Spec 001 plan D-10)" },
+    { path = "std::fs::read", reason = "File access goes through src/files.rs (Spec 001 plan D-10)" },
+    { path = "std::fs::read_dir", reason = "File access goes through src/files.rs (Spec 001 plan D-10)" },
+    { path = "std::fs::read_link", reason = "File access goes through src/files.rs (Spec 001 plan D-10)" },
+    { path = "std::fs::read_to_string", reason = "File access goes through src/files.rs (Spec 001 plan D-10)" },
+    { path = "std::fs::remove_dir", reason = "File access goes through src/files.rs (Spec 001 plan D-10)" },
+    { path = "std::fs::remove_dir_all", reason = "File access goes through src/files.rs (Spec 001 plan D-10)" },
+    { path = "std::fs::remove_file", reason = "File access goes through src/files.rs (Spec 001 plan D-10)" },
+    { path = "std::fs::rename", reason = "File access goes through src/files.rs (Spec 001 plan D-10)" },
+    { path = "std::fs::set_permissions", reason = "File access goes through src/files.rs (Spec 001 plan D-10)" },
+    { path = "std::fs::symlink_metadata", reason = "File access goes through src/files.rs (Spec 001 plan D-10)" },
+    { path = "std::fs::write", reason = "File access goes through src/files.rs (Spec 001 plan D-10)" },
+    { path = "std::path::Path::read_dir", reason = "File access goes through src/files.rs (Spec 001 plan D-10)" },
+    { path = "std::path::Path::metadata", reason = "File access goes through src/files.rs (Spec 001 plan D-10)" },
+    { path = "std::path::Path::symlink_metadata", reason = "File access goes through src/files.rs (Spec 001 plan D-10)" },
+    { path = "std::path::Path::exists", reason = "File access goes through src/files.rs (Spec 001 plan D-10)" },
+    { path = "std::path::Path::try_exists", reason = "File access goes through src/files.rs (Spec 001 plan D-10)" },
+    { path = "std::path::Path::is_dir", reason = "File access goes through src/files.rs (Spec 001 plan D-10)" },
+    { path = "std::path::Path::is_file", reason = "File access goes through src/files.rs (Spec 001 plan D-10)" },
+    { path = "std::path::Path::is_symlink", reason = "File access goes through src/files.rs (Spec 001 plan D-10)" },
+    { path = "std::path::Path::canonicalize", reason = "File access goes through src/files.rs (Spec 001 plan D-10)" },
+    { path = "std::path::Path::read_link", reason = "File access goes through src/files.rs (Spec 001 plan D-10)" },
+    { path = "std::os::unix::fs::symlink", reason = "File access goes through src/files.rs (Spec 001 plan D-10)" },
+    { path = "std::os::unix::fs::chown", reason = "File access goes through src/files.rs (Spec 001 plan D-10)" },
+    { path = "std::os::unix::fs::fchown", reason = "File access goes through src/files.rs (Spec 001 plan D-10)" },
+    { path = "std::os::unix::fs::lchown", reason = "File access goes through src/files.rs (Spec 001 plan D-10)" },
+    { path = "std::os::unix::fs::chroot", reason = "File access goes through src/files.rs (Spec 001 plan D-10)" },
+    { path = "std::env::set_current_dir", reason = "Commands work in the directory they were started in (Spec 001)" },
 ]

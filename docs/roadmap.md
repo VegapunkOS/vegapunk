@@ -12,8 +12,8 @@ Each goal produces one specification under `specs/`. Spec numbers start at 000, 
 
 | Goal | Spec | Increment | Status |
 |---|---|---|---|
-| 001 | [000](../specs/000-foundation/spec.md) | Foundation | Implemented; awaiting acceptance |
-| 002 | 001 | Project Manifest | Planned |
+| 001 | [000](../specs/000-foundation/spec.md) | Foundation | Done; awaiting merge ([#1](https://github.com/VegapunkOS/vegapunk/pull/1)) |
+| 002 | [001](../specs/001-project-manifest/spec.md) | Project Manifest, with technology and layout detection | Done; awaiting merge ([#2](https://github.com/VegapunkOS/vegapunk/pull/2)) |
 | 003 | 002 | Project Configuration | Planned |
 | 004 | 003 | Repository Discovery | Planned |
 | 005 | 004 | Adaptive Project Inception | Planned |
@@ -42,8 +42,8 @@ Phases group the increments by capability. Component IDs, such as INC-01, are re
   - security baseline,
   - decision registry.
 - **Definition of done:** the project compiles, runs from a clean installation, passes its quality gates, and documents its security boundaries. It does not connect to any AI model.
-- **Moved out:** the compatibility policy and the release pipeline moved to the Project Manifest increment. Neither means anything until the first persisted contract exists. Until then, installing from source is enough.
-- **Decisions that shape every later phase:** [ADR-001](adr/001-deterministic-core.md) (deterministic core), [ADR-002](adr/002-extensions-as-external-processes.md) (extensions as external processes), and [ADR-003](adr/003-exit-code-contract.md) (exit codes). All three are proposed.
+- **Moved out:** the compatibility policy and the release pipeline moved to the Project Manifest increment. Neither means anything until the first persisted contract exists. Until then, installing from source is enough. Spec 001 defines the compatibility policy ([ADR-004](adr/004-project-manifest.md)) and moves the release pipeline again, to the increment before the v0.1 release.
+- **Decisions that shape every later phase:** [ADR-001](adr/001-deterministic-core.md) (deterministic core), [ADR-002](adr/002-extensions-as-external-processes.md) (extensions as external processes), and [ADR-003](adr/003-exit-code-contract.md) (exit codes). All three are accepted.
 
 ### Phase 01 · Project Inception
 
@@ -60,6 +60,7 @@ Phases group the increments by capability. Component IDs, such as INC-01, are re
   - INC-09 safe updates,
   - INC-10 legacy adoption.
 - **Definition of done:** Vegapunk can initialize an empty project and adopt an existing one. It identifies what it knows and what it does not, preserves the user's decisions, and does not modify source code without authorization.
+- **Scope of goal 002 (maintainer, 2026-12-04):** the Project Manifest increment also detects the technologies and the layout of an existing repository, from file names and workspace declarations, which is the first slice of INC-02 and INC-07. When the files do not settle the layout, Vegapunk asks through the exact command that answers it, never through an interactive prompt. Goal 004 (Repository Discovery) keeps the deeper discovery: CI, tests, conventions, and architecture.
 
 ### Phase 02 · Engineering Standards
 
@@ -185,7 +186,7 @@ This phase is the first MVP of Vegapunk as an agentic software factory. Earlier 
   - OPS-08 maintenance tasks.
 
   Automatic deployment to real environments needs its own authorization and security boundary.
-- **Definition of done:** not yet defined.
+- **Definition of done:** a verified change is released under a declared release policy, deployed to a declared environment through an adapter that needs explicit authorization for that environment, confirmed by operational verification, and rolled back on request or on failure. Incidents and maintenance tasks enter the same task lifecycle as development work, with evidence.
 
 ### Phase 09 · Ecosystem & Scale
 
@@ -201,7 +202,7 @@ This phase is the first MVP of Vegapunk as an agentic software factory. Earlier 
   - ECO-08 additional interfaces (TUI, API, web).
 
   Not all of these will necessarily be built. Third parties should be able to add integrations without modifying the Rust core.
-- **Definition of done:** not yet defined.
+- **Definition of done:** a third party builds, tests, and publishes an adapter or extension against the documented protocols, and the compatibility suite shows that it works, without any change to the Rust core. Vegapunk is distributed for every tier-1 platform, and one installation manages several projects.
 
 ## 3. Releases
 
@@ -209,7 +210,7 @@ Provisional, and subject to change.
 
 | Version | Name | Content |
 |---|---|---|
-| v0.1 | Project Foundation | CLI, initialization, configuration, and diagnostics: specs 000–005 |
+| v0.1 | Project Foundation | CLI, initialization, configuration, and diagnostics: specs 000–005. The release pipeline is built in the increment before this release. |
 | v0.2 | Engineering Standards | Profiles, checklists, policies, and basic verification |
 | v0.3 | Specification Engine | Specifications, tasks, dependencies, and traceability |
 | v0.4 | Agent Runner | Controlled execution of interchangeable agents |
@@ -231,4 +232,4 @@ The research record lives outside this repository. Its conclusions enter as ADRs
 | R09 | State of the Market (build vs. buy) | Each significant component that overlaps with an existing project, including PlanDB, Furrow, AgentField, SWE-AF, and CodeAF. These remain candidates, never mandatory dependencies. |
 | R10 | Blueprint & Rust Design | Stable public contracts, persistence, and distributed architecture |
 
-Open product decisions are listed in [architecture.md](architecture.md#2-proposed-architecture).
+Open product decisions are listed in [architecture.md](architecture.md#2-architecture-decisions).

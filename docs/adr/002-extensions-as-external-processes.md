@@ -1,6 +1,6 @@
 # ADR-002: Extensions run as external processes that speak a versioned protocol
 
-- **Status:** Proposed
+- **Status:** Accepted (2026-12-04)
 - **Date:** 2026-12-03
 - **Deciders:** Vegapunk maintainers
 - **Related:** [Spec 000](../../specs/000-foundation/spec.md), [ADR-001](001-deterministic-core.md), roadmap items STD-06 (Check Interface), SPC-09 (Tracker Interface), EXE-01 (Agent Interface), ECO-01–03, research tracks R07 (Security & Governance) and R09 (State of the Market)

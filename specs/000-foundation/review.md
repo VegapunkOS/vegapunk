@@ -354,3 +354,17 @@ Every run passed on `ubuntu-latest` and `macos-latest`, including the installati
 3. **Check exit statuses, not only output,** in every shell check (X4).
 4. **Do not hand-roll a parser for a security check.** The first source check parsed `Cargo.lock` itself and was bypassed twice; asking Cargo was both simpler and stronger (Z1, Z2). Each new check still needed an attacker's eye: the next round found two more gaps (W1, W2).
 5. **Review rounds converge but do not end on their own.** Findings went from nine to five to three to two, each set narrower. Decide in advance how many rounds a spec gets.
+
+## 11. Later decisions and changes, recorded during Spec 001
+
+*Written on 2026-12-04, on the Spec 001 branch, so that this record stays current. Spec 000 itself is unchanged.*
+
+- **ADR-001, ADR-002, and ADR-003 are accepted** by the maintainer (2026-12-04), so AC-011 and 000-DOC-04 pass.
+- **The repository settings are enabled** by the maintainer (2026-12-04), verified through the GitHub API: branch protection on `main` requiring both CI jobs (`Quality gates (ubuntu-latest)` and `Quality gates (macos-latest)`) on an up-to-date branch, with force pushes and deletion blocked and an administrator bypass; secret scanning with push protection; and private vulnerability reporting.
+- **000-CLI-06's tab exception is superseded** by 001-CLI-05: every control character in diagnostics is escaped, newline and tab included. `cli_06_tabs_in_arguments_are_kept_in_errors` was replaced by `s001_cli_05_tabs_are_escaped`, which still verifies 000-CLI-06's escaping. The known limitation N3 (forged lines) is closed.
+- **The usage line** is now `Usage: vegapunk [COMMAND]`, since commands exist; `cli_04_usage_error_has_the_documented_layout` and the CI smoke step were updated.
+- **000-ROB-03 now covers only the invocations Spec 000 defines.** `init` creates files by design (Spec 001), so the property test `rob_01_rob_03_cli_05_arbitrary_arguments` skips argument vectors that name a command.
+
+- **Every requirement now has a test named after it.** Fourteen documentation and engineering requirements were verified by review only. `tests/docs.rs` now checks the structure each asks for: the package layout and thin binary, the pinned toolchain and edition, the lint configuration, the gates in `scripts/check` and CI, a plan justifying each direct dependency, actions pinned to commit SHAs with a read-only token, and the required sections of the README, constitution, security baseline, ADRs, `AGENTS.md`, roadmap, `CONTRIBUTING.md`, `docs/cli.md`, and `docs/architecture.md`. Each was shown to fail when its file was changed. Review still judges the prose, and 000-DOC-04's acceptance of ADR-001 and ADR-002 remains the maintainer's.
+
+**Closed on 2026-12-04.** The maintainer delegated the remaining decisions that need no business or legal judgment, and Claude made them: the roadmap now defines done for phases 08 and 09 (FND-001), Q4 confirms the tier-1 platforms, and principles P12 to P14 are approved. Every acceptance criterion has its evidence, and the spec's status is `Done`; merging PR #1 is the maintainer's ratification. Q2 (copyright owner, and a DCO or a CLA) stays with the maintainer, as a business decision, and must be answered before the first external contribution is merged. Q3 may stay open.
