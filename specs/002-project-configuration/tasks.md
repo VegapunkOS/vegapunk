@@ -112,7 +112,7 @@ pub fn is_canonical(bytes: &[u8], manifest: &Manifest) -> bool;
 
 ### Task 4 · PC-004 · `vegapunk init --exclude`
 
-- **Status:** Done. The `init --help` block of `docs/cli.md` changed here, because `tests/docs.rs` pins it; the rest of the documentation is PC-007. Two Spec 001 tests of the undecided message (`ini_03_undecided_lists_components_and_commands`, `ini_03_suggestions_repeat_name_and_json`, and the black-box `ini_03_ambiguous_then_answered`) now expect the `--exclude` suggestion (002-INI-02).
+- **Status:** Done. The `init --help` block of `docs/cli.md` changed here, because `tests/docs.rs` pins it; the rest of the documentation is PC-007. Three Spec 001 tests of the undecided message (`ini_03_undecided_lists_components_and_commands`, `ini_03_suggestions_repeat_name_and_json`, and the black-box `ini_03_ambiguous_then_answered`) now expect the `--exclude` suggestion (002-INI-02).
 - **Depends on:** PC-001, PC-002, PC-003
 - **Size:** M
 - **Covers:** 002-INI-01 to 002-INI-03, 002-CFG-04 for `init`; AC-001 to AC-003, AC-011, AC-012 (D-06)
@@ -129,15 +129,15 @@ pub fn is_canonical(bytes: &[u8], manifest: &Manifest) -> bool;
 
 ### Task 5 · PC-005 · Replacing the manifest
 
-- **Status:** Not started
+- **Status:** Done. A failure after the temporary file exists and before the rename is exercised by the hard-link refusal, which removes it; a failed write, sync, or rename cannot be caused from a test without a seam, and the removal code is the same. `cmd_08_failed_directory_sync_reports_the_change` covers the failure after the rename here; PC-006 covers it end to end. `s002_prj_03_project_with_vegapunk_but_no_manifest` checks the message through the binary.
 - **Depends on:** PC-001
 - **Size:** M
 - **Covers:** 002-CMD-05, 002-CMD-06, 002-CMD-08 (before and at the rename), 002-PRJ-03, 002-FS-01 (D-04)
 - **Deliverables:** `src/files.rs` (`replace_manifest`, `check_replaceable`, `Ids`, `Refusal`), `src/error.rs` (`StaleTemporary`, `Unreplaceable`, `AfterChange`, `NoManifest { directory }`).
 
-- [ ] **Step 1: Write the failing tests** in `src/files.rs`: `cmd_06_check_replaceable` (links, owner, group, and each combination); `cmd_05_replaces_atomically` (new bytes, no temporary file left); `cmd_05_keeps_private_mode` (`0600` and `0640` under umask `022`, in a child process so the umask does not leak); `cmd_05_temporary_path_taken` (a file, a directory, a dangling link: `StaleTemporary`, each untouched); `cmd_06_hard_link_is_refused` (both names keep the old bytes); `cmd_08_failure_before_rename_cleans_up`; `s002_fs_01_wrong_types_are_refused` (`.vegapunk` a link or a file, the manifest a link); `s002_prj_03_vegapunk_without_manifest` (the new message; `vegapunk project` exits 3).
-- [ ] **Step 2: Run** the tests: failures. **Step 3: Implement** D-04 with `std::os::unix::fs::{OpenOptionsExt, MetadataExt, PermissionsExt}`.
-- [ ] **Step 4: Run** the tests and `scripts/check`. **Commit:** `Replace the manifest atomically, keeping its metadata`.
+- [x] **Step 1: Write the failing tests** in `src/files.rs`: `cmd_06_check_replaceable` (links, owner, group, and each combination); `cmd_05_replaces_atomically` (new bytes, no temporary file left); `cmd_05_keeps_private_mode` (`0600` and `0640` under umask `022`, in a child process so the umask does not leak); `cmd_05_temporary_path_taken` (a file, a directory, a dangling link: `StaleTemporary`, each untouched); `cmd_06_hard_link_is_refused` (both names keep the old bytes); `cmd_08_failure_before_rename_cleans_up`; `s002_fs_01_wrong_types_are_refused` (`.vegapunk` a link or a file, the manifest a link); `s002_prj_03_vegapunk_without_manifest` (the new message; `vegapunk project` exits 3).
+- [x] **Step 2: Run** the tests: failures. **Step 3: Implement** D-04 with `std::os::unix::fs::{OpenOptionsExt, MetadataExt, PermissionsExt}`.
+- [x] **Step 4: Run** the tests and `scripts/check`. **Commit:** `Replace the manifest atomically, keeping its metadata`.
 
 **Done when:** the tests pass, and `check_replaceable` has no surviving mutant (`cargo mutants -f src/files.rs`, filtered to it).
 

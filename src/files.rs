@@ -12,7 +12,7 @@ use std::fs;
 use std::io::Read;
 use std::io::Write;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
-use std::os::unix::fs::FileTypeExt;
+use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use crate::detect::{Gap, GapKind, Listing, RelPath, RootFile, is_marker};
@@ -37,8 +37,8 @@ pub fn read_manifest(root: &Path) -> Result<Vec<u8>, Error> {
     };
     // Both checks come before anything is opened, so neither a symbolic link
     // nor a FIFO is ever opened (001-FS-01, 001-FS-03).
-    expect_type(root, DIRECTORY, "a directory", fs::FileType::is_dir)?;
-    expect_type(root, PATH, "a regular file", fs::FileType::is_file)?;
+    expect_type(root, DIRECTORY, "a directory", fs::FileType::is_dir, false)?;
+    expect_type(root, PATH, "a regular file", fs::FileType::is_file, true)?;
     let file = fs::File::open(root.join(PATH)).map_err(read_error)?;
     let kind = file.metadata().map_err(read_error)?.file_type();
     if !kind.is_file() {
@@ -60,11 +60,14 @@ pub fn read_manifest(root: &Path) -> Result<Vec<u8>, Error> {
 }
 
 /// Checks the type of `root/path` without following a symbolic link.
+/// `in_directory` says whether `path` is inside `.vegapunk`, so that a
+/// missing manifest can say that `.vegapunk` exists (002-PRJ-03).
 fn expect_type(
     root: &Path,
     path: &'static str,
     expected: &'static str,
     is_expected: fn(&fs::FileType) -> bool,
+    in_directory: bool,
 ) -> Result<(), Error> {
     match fs::symlink_metadata(root.join(path)) {
         Ok(metadata) if is_expected(&metadata.file_type()) => Ok(()),
@@ -73,7 +76,9 @@ fn expect_type(
             expected,
             found: describe(metadata.file_type()),
         }),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Err(Error::NoManifest),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Err(Error::NoManifest {
+            directory: in_directory,
+        }),
         Err(source) => Err(Error::Io {
             action: "read",
             path: path.to_owned(),
@@ -229,6 +234,129 @@ impl Created {
         }
         if left.is_empty() { Ok(()) } else { Err(left) }
     }
+}
+
+/// The owner and group of a file (002-CMD-06).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Owner {
+    /// The user ID.
+    pub user: u32,
+    /// The group ID.
+    pub group: u32,
+}
+
+/// Why `vegapunk config` does not replace the manifest (002-CMD-06).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refusal {
+    /// The manifest has other hard links, which a rename would separate.
+    Links,
+    /// The manifest's owner or group differs from that of a new file, which
+    /// a rename would change.
+    Owner,
+}
+
+/// Whether a manifest with `links` hard links and `manifest`'s owner can be
+/// replaced by a new file with `temporary`'s owner, without changing either
+/// (002-CMD-06).
+///
+/// # Errors
+///
+/// The [`Refusal`], links first.
+pub fn check_replaceable(links: u64, manifest: Owner, temporary: Owner) -> Result<(), Refusal> {
+    if links > 1 {
+        Err(Refusal::Links)
+    } else if manifest != temporary {
+        Err(Refusal::Owner)
+    } else {
+        Ok(())
+    }
+}
+
+/// Replaces `.vegapunk/project.toml` with `contents` through a new temporary
+/// file and a rename, keeping the manifest's permission bits (plan D-04).
+///
+/// # Errors
+///
+/// Before the rename, the manifest is unchanged and the temporary file
+/// removed: [`Error::NoManifest`] or [`Error::WrongFileType`] for the checks
+/// of 001-FS-01, [`Error::StaleTemporary`] if anything is at the temporary
+/// path, [`Error::Unreplaceable`], [`Error::Io`], or [`Error::LeftBehind`] if
+/// the temporary file could not be removed. After the rename,
+/// [`Error::AfterChange`] if `.vegapunk` could not be flushed to disk.
+pub fn replace_manifest(root: &Path, contents: &[u8]) -> Result<(), Error> {
+    expect_type(root, DIRECTORY, "a directory", fs::FileType::is_dir, false)?;
+    expect_type(root, PATH, "a regular file", fs::FileType::is_file, true)?;
+    let manifest = fs::symlink_metadata(root.join(PATH)).map_err(|source| Error::Io {
+        action: "read",
+        path: PATH.to_owned(),
+        source,
+    })?;
+    // `create_new` fails on any existing entry, dangling links included, so
+    // nothing found there is ever opened or removed. Mode 0600 until the
+    // manifest's own bits are set, so the file is never more open than both.
+    let file = match fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(root.join(TEMPORARY))
+    {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            return Err(Error::StaleTemporary);
+        }
+        Err(source) => {
+            return Err(Error::Io {
+                action: "create",
+                path: TEMPORARY.to_owned(),
+                source,
+            });
+        }
+    };
+    if let Err(cause) = publish_replacement(root, file, &manifest, contents) {
+        return Err(match fs::remove_file(root.join(TEMPORARY)) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Error::LeftBehind {
+                cause: Box::new(cause),
+                left: vec![TEMPORARY.to_owned()],
+            },
+            _ => cause,
+        });
+    }
+    sync_directory(&root.join(DIRECTORY)).map_err(|source| Error::AfterChange {
+        cause: Box::new(Error::Io {
+            action: "sync",
+            path: DIRECTORY.to_owned(),
+            source,
+        }),
+        durable: false,
+    })
+}
+
+/// Plan D-04, steps 3 to 5, on the temporary file this invocation created.
+fn publish_replacement(
+    root: &Path,
+    mut file: fs::File,
+    manifest: &fs::Metadata,
+    contents: &[u8],
+) -> Result<(), Error> {
+    let step = |action: &'static str| {
+        move |source| Error::Io {
+            action,
+            path: TEMPORARY.to_owned(),
+            source,
+        }
+    };
+    let temporary = file.metadata().map_err(step("create"))?;
+    let owner = |metadata: &fs::Metadata| Owner {
+        user: metadata.uid(),
+        group: metadata.gid(),
+    };
+    check_replaceable(manifest.nlink(), owner(manifest), owner(&temporary))
+        .map_err(Error::Unreplaceable)?;
+    file.set_permissions(fs::Permissions::from_mode(manifest.mode() & 0o777))
+        .map_err(step("create"))?;
+    file.write_all(contents).map_err(step("write"))?;
+    file.sync_all().map_err(step("write"))?;
+    fs::rename(root.join(TEMPORARY), root.join(PATH)).map_err(step("rename"))
 }
 
 /// How much detection may read (001-DET-05).
@@ -485,7 +613,6 @@ fn read_limited(path: &Path, limit: u64) -> std::io::Result<Option<Vec<u8>>> {
 
 #[cfg(test)]
 mod tests {
-    use std::os::unix::fs::PermissionsExt;
     use std::process::Command;
 
     use proptest::prelude::*;
@@ -867,6 +994,224 @@ mod tests {
         assert_eq!(walk(dir.path(), &LARGE, &exclude).unwrap(), plain);
     }
 
+    /// A project directory with `.vegapunk/project.toml` holding `contents`.
+    fn with_manifest(contents: &str) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir(dir.path().join(DIRECTORY)).unwrap();
+        fs::write(dir.path().join(PATH), contents).unwrap();
+        dir
+    }
+
+    fn temporary_is_absent(root: &Path) -> bool {
+        fs::symlink_metadata(root.join(TEMPORARY)).is_err()
+    }
+
+    /// True if file permissions stop this user, as they do for anyone but root.
+    fn permissions_apply() -> bool {
+        let dir = tempfile::tempdir().unwrap();
+        let probe = dir.path().join("probe");
+        fs::create_dir(&probe).unwrap();
+        fs::set_permissions(&probe, fs::Permissions::from_mode(0o333)).unwrap();
+        let blocked = fs::read_dir(&probe).is_err();
+        fs::set_permissions(&probe, fs::Permissions::from_mode(0o755)).unwrap();
+        blocked
+    }
+
+    #[test]
+    fn cmd_06_check_replaceable() {
+        let me = Owner {
+            user: 501,
+            group: 20,
+        };
+        assert_eq!(check_replaceable(1, me, me), Ok(()));
+        assert_eq!(check_replaceable(2, me, me), Err(Refusal::Links));
+        for other in [
+            Owner { user: 0, ..me },
+            Owner { group: 0, ..me },
+            Owner { user: 0, group: 0 },
+        ] {
+            assert_eq!(
+                check_replaceable(1, other, me),
+                Err(Refusal::Owner),
+                "{other:?}"
+            );
+            assert_eq!(
+                check_replaceable(1, me, other),
+                Err(Refusal::Owner),
+                "{other:?}"
+            );
+        }
+        // Links are checked first.
+        assert_eq!(
+            check_replaceable(3, Owner { user: 0, ..me }, me),
+            Err(Refusal::Links)
+        );
+    }
+
+    #[test]
+    fn cmd_05_replaces_atomically() {
+        let dir = with_manifest("old\n");
+        replace_manifest(dir.path(), b"new\n").unwrap();
+        assert_eq!(fs::read(dir.path().join(PATH)).unwrap(), b"new\n");
+        assert!(temporary_is_absent(dir.path()));
+        let names: Vec<_> = fs::read_dir(dir.path().join(DIRECTORY))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(names, ["project.toml"]);
+    }
+
+    #[test]
+    fn cmd_05_keeps_the_permission_bits() {
+        // 0o664 and 0o777 would lose bits to a typical umask if the mode were
+        // set at creation; it is set on the open file instead.
+        for mode in [0o600, 0o640, 0o664, 0o777, 0o400] {
+            let dir = with_manifest("old\n");
+            let manifest = dir.path().join(PATH);
+            fs::set_permissions(&manifest, fs::Permissions::from_mode(mode)).unwrap();
+            replace_manifest(dir.path(), b"new\n").unwrap();
+            let after = fs::metadata(&manifest).unwrap().permissions().mode() & 0o777;
+            assert_eq!(after, mode, "{mode:o}");
+            assert_eq!(fs::read(&manifest).unwrap(), b"new\n");
+        }
+    }
+
+    #[test]
+    fn cmd_05_temporary_path_taken() {
+        let dir = with_manifest("old\n");
+        let temporary = dir.path().join(TEMPORARY);
+        let check = |describe: &str| {
+            let error = replace_manifest(dir.path(), b"new\n").unwrap_err();
+            assert!(
+                matches!(error, Error::StaleTemporary),
+                "{describe}: {error:?}"
+            );
+            assert_eq!(
+                fs::read(dir.path().join(PATH)).unwrap(),
+                b"old\n",
+                "{describe}"
+            );
+        };
+        fs::write(&temporary, b"someone's").unwrap();
+        check("a file");
+        assert_eq!(fs::read(&temporary).unwrap(), b"someone's");
+        fs::remove_file(&temporary).unwrap();
+        fs::create_dir(&temporary).unwrap();
+        fs::write(temporary.join("inside"), b"x").unwrap();
+        check("a directory");
+        assert_eq!(fs::read(temporary.join("inside")).unwrap(), b"x");
+        fs::remove_dir_all(&temporary).unwrap();
+        std::os::unix::fs::symlink(dir.path().join("nowhere"), &temporary).unwrap();
+        check("a dangling link");
+        assert!(
+            fs::symlink_metadata(&temporary)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert!(!dir.path().join("nowhere").exists());
+    }
+
+    #[test]
+    fn cmd_06_hard_link_is_refused() {
+        let dir = with_manifest("old\n");
+        let other = dir.path().join("other.toml");
+        fs::hard_link(dir.path().join(PATH), &other).unwrap();
+        let error = replace_manifest(dir.path(), b"new\n").unwrap_err();
+        assert!(
+            matches!(error, Error::Unreplaceable(Refusal::Links)),
+            "{error:?}"
+        );
+        assert_eq!(fs::read(dir.path().join(PATH)).unwrap(), b"old\n");
+        assert_eq!(fs::read(&other).unwrap(), b"old\n");
+        assert!(temporary_is_absent(dir.path()));
+    }
+
+    #[test]
+    fn cmd_08_failure_before_the_temporary_file_creates_nothing() {
+        let dir = with_manifest("old\n");
+        let vegapunk = dir.path().join(DIRECTORY);
+        fs::set_permissions(&vegapunk, fs::Permissions::from_mode(0o555)).unwrap();
+        let result = replace_manifest(dir.path(), b"new\n");
+        fs::set_permissions(&vegapunk, fs::Permissions::from_mode(0o755)).unwrap();
+        if !permissions_apply() {
+            eprintln!("skipped: permissions do not stop this user (root?)");
+            return;
+        }
+        let error = result.unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .starts_with("error: could not create .vegapunk/project.toml.tmp: "),
+            "{error}"
+        );
+        assert_eq!(fs::read(dir.path().join(PATH)).unwrap(), b"old\n");
+        assert!(temporary_is_absent(dir.path()));
+    }
+
+    #[test]
+    fn cmd_08_failed_directory_sync_reports_the_change() {
+        // Without read permission, `.vegapunk` can still be written to, but
+        // not opened to sync it.
+        let dir = with_manifest("old\n");
+        let vegapunk = dir.path().join(DIRECTORY);
+        fs::set_permissions(&vegapunk, fs::Permissions::from_mode(0o333)).unwrap();
+        let result = replace_manifest(dir.path(), b"new\n");
+        fs::set_permissions(&vegapunk, fs::Permissions::from_mode(0o755)).unwrap();
+        if !permissions_apply() {
+            eprintln!("skipped: permissions do not stop this user (root?)");
+            return;
+        }
+        let error = result.unwrap_err();
+        assert!(
+            matches!(error, Error::AfterChange { durable: false, .. }),
+            "{error:?}"
+        );
+        assert_eq!(fs::read(dir.path().join(PATH)).unwrap(), b"new\n");
+        assert!(temporary_is_absent(dir.path()));
+    }
+
+    #[test]
+    fn s002_fs_01_wrong_types_are_refused() {
+        let target = with_manifest("old\n");
+        // `.vegapunk` as a symbolic link to a real project's.
+        let dir = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink(target.path().join(DIRECTORY), dir.path().join(DIRECTORY))
+            .unwrap();
+        let error = replace_manifest(dir.path(), b"new\n").unwrap_err();
+        assert!(matches!(error, Error::WrongFileType { .. }), "{error:?}");
+        // The manifest as a symbolic link.
+        let linked = tempfile::tempdir().unwrap();
+        fs::create_dir(linked.path().join(DIRECTORY)).unwrap();
+        std::os::unix::fs::symlink(target.path().join(PATH), linked.path().join(PATH)).unwrap();
+        let error = replace_manifest(linked.path(), b"new\n").unwrap_err();
+        assert!(matches!(error, Error::WrongFileType { .. }), "{error:?}");
+        assert!(temporary_is_absent(linked.path()));
+        // `.vegapunk` as a file.
+        let file = tempfile::tempdir().unwrap();
+        fs::write(file.path().join(DIRECTORY), b"").unwrap();
+        let error = replace_manifest(file.path(), b"new\n").unwrap_err();
+        assert!(matches!(error, Error::WrongFileType { .. }), "{error:?}");
+        assert_eq!(fs::read(target.path().join(PATH)).unwrap(), b"old\n");
+        assert!(temporary_is_absent(target.path()));
+    }
+
+    #[test]
+    fn s002_prj_03_vegapunk_without_manifest() {
+        let dir = tempfile::tempdir().unwrap();
+        let error = read_manifest(dir.path()).unwrap_err();
+        assert!(
+            matches!(error, Error::NoManifest { directory: false }),
+            "{error:?}"
+        );
+        fs::create_dir(dir.path().join(DIRECTORY)).unwrap();
+        let error = read_manifest(dir.path()).unwrap_err();
+        assert!(
+            matches!(error, Error::NoManifest { directory: true }),
+            "{error:?}"
+        );
+    }
+
     #[test]
     fn det_05_unreadable_directory_is_a_gap() {
         let dir = tempfile::tempdir().unwrap();
@@ -1187,9 +1532,15 @@ mod tests {
     #[test]
     fn prj_04_missing_manifest() {
         let dir = tempfile::tempdir().unwrap();
-        assert!(matches!(read_manifest(dir.path()), Err(Error::NoManifest)));
+        assert!(matches!(
+            read_manifest(dir.path()),
+            Err(Error::NoManifest { .. })
+        ));
         fs::create_dir(dir.path().join(".vegapunk")).unwrap();
-        assert!(matches!(read_manifest(dir.path()), Err(Error::NoManifest)));
+        assert!(matches!(
+            read_manifest(dir.path()),
+            Err(Error::NoManifest { .. })
+        ));
     }
 
     #[test]

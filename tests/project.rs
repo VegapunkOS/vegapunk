@@ -1225,3 +1225,18 @@ fn s002_prj_01_init_json_excluded() {
         }
     }
 }
+
+#[test]
+fn s002_prj_03_project_with_vegapunk_but_no_manifest() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir(dir.path().join(".vegapunk")).unwrap();
+    let output = run_in(dir.path(), &["project"]);
+    assert_runtime_error(&output);
+    assert_eq!(
+        text(&output.stderr),
+        "error: no Vegapunk project here: .vegapunk exists, but .vegapunk/project.toml \
+         was not found\n\
+         If an earlier vegapunk init was interrupted, remove .vegapunk and run vegapunk \
+         init again.\n"
+    );
+}
