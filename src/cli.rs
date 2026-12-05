@@ -39,6 +39,14 @@ fn command() -> Command {
                         .value_parser(["single", "monorepo"])
                         .help("Record the layout instead of detecting it"),
                 )
+                .arg(
+                    Arg::new("exclude")
+                        .long("exclude")
+                        .value_name("PATH")
+                        .action(ArgAction::Append)
+                        .value_parser(clap::value_parser!(OsString))
+                        .help("Do not detect inside this directory (repeatable)"),
+                )
                 .arg(json()),
         )
         .subcommand(
@@ -165,6 +173,10 @@ fn dispatch(
                     Some("monorepo") => Some(Layout::Monorepo),
                     _ => None,
                 },
+                exclude: arguments
+                    .get_many::<OsString>("exclude")
+                    .map(|paths| paths.cloned().collect())
+                    .unwrap_or_default(),
                 json: arguments.get_flag("json"),
             };
             project::init(&root()?, &options, stdout)

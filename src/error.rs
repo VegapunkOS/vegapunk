@@ -60,6 +60,18 @@ pub enum Error {
         /// What is wrong with it.
         problem: NameProblem,
     },
+    /// An excluded directory given on the command line breaks 002-CFG-02.
+    InvalidExclude {
+        /// The path, escaped for display.
+        shown: String,
+        /// What is wrong with it.
+        problem: &'static str,
+    },
+    /// The manifest would be larger than Vegapunk reads (002-CFG-04).
+    TooLarge {
+        /// Its size, in bytes.
+        bytes: usize,
+    },
     /// Detection cannot decide the layout and `--layout` was not given
     /// (001-INI-03). Holds the full message, from `report::undecided`.
     LayoutUndecided(String),
@@ -92,7 +104,11 @@ impl Error {
     #[must_use]
     pub const fn status(&self) -> Status {
         match self {
-            Self::Usage(_) | Self::InvalidName { .. } | Self::LayoutUndecided(_) => Status::Usage,
+            Self::Usage(_)
+            | Self::InvalidName { .. }
+            | Self::InvalidExclude { .. }
+            | Self::TooLarge { .. }
+            | Self::LayoutUndecided(_) => Status::Usage,
             Self::Output(_)
             | Self::Io { .. }
             | Self::AlreadyExists
@@ -123,6 +139,15 @@ impl fmt::Display for Error {
                 "error: cannot use '{shown}' as the project name: {}\n\
                  Choose a name with --name, for example: vegapunk init --name my-project\n",
                 problem.describe()
+            ),
+            Self::InvalidExclude { shown, problem } => {
+                writeln!(f, "error: cannot exclude '{shown}': {problem}")
+            }
+            Self::TooLarge { bytes } => write!(
+                f,
+                "error: the manifest would be {bytes} bytes, more than the limit of {}\n\
+                 Exclude fewer directories, or shorter paths.\n",
+                manifest::MAX_BYTES
             ),
             Self::LayoutUndecided(message) => f.write_str(message),
             Self::AlreadyExists => f.write_str(
@@ -182,6 +207,8 @@ impl std::error::Error for Error {
             Self::Output(error) | Self::Io { source: error, .. } => Some(error),
             Self::LeftBehind { cause, .. } => Some(cause.as_ref()),
             Self::InvalidName { .. }
+            | Self::InvalidExclude { .. }
+            | Self::TooLarge { .. }
             | Self::LayoutUndecided(_)
             | Self::AlreadyExists
             | Self::NoManifest

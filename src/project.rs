@@ -2,7 +2,7 @@
 //! (Spec 001), coordinating the manifest, the filesystem, detection, and the
 //! report.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::io::Write;
 use std::path::Path;
 
@@ -20,6 +20,8 @@ pub struct InitOptions {
     pub name: Option<OsString>,
     /// `--layout`, if given.
     pub layout: Option<Layout>,
+    /// Every `--exclude`, in the order given.
+    pub exclude: Vec<OsString>,
     /// `--json`.
     pub json: bool,
 }
@@ -35,26 +37,28 @@ pub struct InitOptions {
 /// creation or a failed write of the report.
 pub fn init(root: &Path, options: &InitOptions, stdout: &mut dyn Write) -> Result<(), Error> {
     let name = project_name(root, options.name.as_ref())?;
+    let exclude = exclude_paths(&options.exclude)?;
+    let contents = within_limit(manifest::render(&Manifest {
+        name: name.clone(),
+        layout: options.layout,
+        exclude: exclude.clone(),
+    }))?;
     files::ensure_absent(root)?;
-    let detection = detect::analyze(&files::walk(root, &files::LIMITS, &[])?);
+    let detection = detect::analyze(&files::walk(root, &files::LIMITS, &exclude)?);
     if options.layout.is_none() && matches!(detection.layout, Detected::Ambiguous(_)) {
         let repeated = options.name.as_ref().map(|_| name.as_str());
         return Err(Error::LayoutUndecided(report::undecided(
             &detection,
             repeated,
+            &exclude,
             options.json,
         )));
     }
-    let contents = manifest::render(&Manifest {
-        name: name.clone(),
-        layout: options.layout,
-        exclude: Vec::new(),
-    });
     let report = Report {
         name: &name,
         layout: report::layout_view(options.layout, &detection),
         detection: &detection,
-        exclude: &[],
+        exclude: &exclude,
     };
     let output = if options.json {
         report::json(&report)
@@ -75,6 +79,46 @@ pub fn init(root: &Path, options: &InitOptions, stdout: &mut dyn Write) -> Resul
             },
         }),
     }
+}
+
+/// Every `--exclude`, checked in the order given, then sorted and each kept
+/// once (002-INI-01).
+fn exclude_paths(given: &[OsString]) -> Result<Vec<String>, Error> {
+    let mut paths = given
+        .iter()
+        .map(|path| exclude_path(path))
+        .collect::<Result<Vec<_>, _>>()?;
+    paths.sort_unstable();
+    paths.dedup();
+    Ok(paths)
+}
+
+/// An excluded directory from the command line: UTF-8 and valid under
+/// 002-CFG-02.
+///
+/// # Errors
+///
+/// [`Error::InvalidExclude`], a usage error.
+pub fn exclude_path(path: &OsStr) -> Result<String, Error> {
+    let invalid = |problem| Error::InvalidExclude {
+        shown: escape(&path.to_string_lossy()),
+        problem,
+    };
+    let text = path
+        .to_str()
+        .ok_or_else(|| invalid("it is not valid UTF-8"))?;
+    manifest::validate_exclude(text).map_err(|problem| invalid(problem.describe()))?;
+    Ok(text.to_owned())
+}
+
+/// A rendered manifest, if Vegapunk can read it back (002-CFG-04).
+fn within_limit(contents: String) -> Result<String, Error> {
+    if contents.len() > manifest::MAX_BYTES {
+        return Err(Error::TooLarge {
+            bytes: contents.len(),
+        });
+    }
+    Ok(contents)
 }
 
 /// The name from `--name`, or else the directory's name (001-INI-02).
@@ -179,8 +223,7 @@ mod tests {
     fn named(name: &str) -> InitOptions {
         InitOptions {
             name: Some(name.into()),
-            layout: None,
-            json: false,
+            ..InitOptions::default()
         }
     }
 
@@ -266,9 +309,8 @@ mod tests {
         let root = dir.path().join("Mi proyecto");
         fs::create_dir(&root).unwrap();
         let options = InitOptions {
-            name: None,
             layout: Some(Layout::Single),
-            json: false,
+            ..InitOptions::default()
         };
         init(&root, &options, &mut Vec::new()).unwrap();
         let written = fs::read_to_string(root.join(".vegapunk/project.toml")).unwrap();
@@ -302,9 +344,7 @@ mod tests {
         let error = init(
             Path::new("/"),
             &InitOptions {
-                name: None,
-                layout: None,
-                json: false,
+                ..InitOptions::default()
             },
             &mut Vec::new(),
         )

@@ -112,7 +112,7 @@ pub fn is_canonical(bytes: &[u8], manifest: &Manifest) -> bool;
 
 ### Task 4 · PC-004 · `vegapunk init --exclude`
 
-- **Status:** Not started
+- **Status:** Done. The `init --help` block of `docs/cli.md` changed here, because `tests/docs.rs` pins it; the rest of the documentation is PC-007. Two Spec 001 tests of the undecided message (`ini_03_undecided_lists_components_and_commands`, `ini_03_suggestions_repeat_name_and_json`, and the black-box `ini_03_ambiguous_then_answered`) now expect the `--exclude` suggestion (002-INI-02).
 - **Depends on:** PC-001, PC-002, PC-003
 - **Size:** M
 - **Covers:** 002-INI-01 to 002-INI-03, 002-CFG-04 for `init`; AC-001 to AC-003, AC-011, AC-012 (D-06)
@@ -120,10 +120,10 @@ pub fn is_canonical(bytes: &[u8], manifest: &Manifest) -> bool;
 
 **Interfaces (produces):** `pub fn exclude_path(path: &OsStr) -> Result<String, Error>` in `project`, used again by PC-006; `InitOptions { exclude: Vec<OsString>, .. }`.
 
-- [ ] **Step 1: Write the failing black-box tests:** `s002_ini_01_exclusion_decides_the_layout` (AC-001, exact manifest bytes and report lines); `s002_ini_01_repeated_path_is_recorded_once`; `s002_ini_01_invalid_paths_are_usage_errors` (AC-003, each case, nothing written; 255 characters accepted); `s002_ini_01_path_starting_with_a_dash`; `s002_ini_02_suggestions_quote_every_option` (AC-002); `s002_ini_03_order_of_checks` (an invalid name and an invalid path: the name; an invalid path and an existing `.vegapunk`: the path; too large and an existing `.vegapunk`: too large); `cfg_04_init_size_boundary` (AC-012); `s002_prj_01_init_json_excluded` (AC-011).
-- [ ] **Step 2: Run** `cargo test --locked --test project s002_ini`: failures.
-- [ ] **Step 3: Implement** D-06 and the `--exclude` option (`ArgAction::Append`, `OsString`).
-- [ ] **Step 4: Run** the tests and `scripts/check`. **Commit:** `Add vegapunk init --exclude`.
+- [x] **Step 1: Write the failing black-box tests:** `s002_ini_01_exclusion_decides_the_layout` (AC-001, exact manifest bytes and report lines); `s002_ini_01_repeated_path_is_recorded_once`; `s002_ini_01_invalid_paths_are_usage_errors` (AC-003, each case, nothing written; 255 characters accepted); `s002_ini_01_path_starting_with_a_dash`; `s002_ini_02_suggestions_quote_every_option` (AC-002); `s002_ini_03_order_of_checks` (an invalid name and an invalid path: the name; an invalid path and an existing `.vegapunk`: the path; too large and an existing `.vegapunk`: too large); `cfg_04_init_size_boundary` (AC-012); `s002_prj_01_init_json_excluded` (AC-011).
+- [x] **Step 2: Run** `cargo test --locked --test project s002_ini`: failures.
+- [x] **Step 3: Implement** D-06 and the `--exclude` option (`ArgAction::Append`, `OsString`).
+- [x] **Step 4: Run** the tests and `scripts/check`. **Commit:** `Add vegapunk init --exclude`.
 
 **Done when:** the tests pass and `vegapunk init --help` lists `--exclude <PATH>`.
 

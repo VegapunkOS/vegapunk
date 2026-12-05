@@ -1,15 +1,19 @@
-//! Black-box tests of `vegapunk init` and `vegapunk project` (Spec 001).
+//! Black-box tests of `vegapunk init`, `vegapunk project`, and `vegapunk
+//! config` (Specs 001 and 002).
 //!
-//! Every test name starts with the ID of the Spec 001 requirement it verifies,
-//! for example `prj_04_...` verifies 001-PRJ-04; `s001_cli_...` verifies
-//! 001-CLI-.. requirements. Fixtures are built in temporary directories, never
+//! Every test name starts with the ID of the requirement it verifies, for
+//! example `prj_04_...` verifies 001-PRJ-04; `s001_cli_...` verifies
+//! 001-CLI-.. requirements; `cmd_05_...` verifies 002-CMD-05, and
+//! `s002_ini_...` verifies 002-INI-.. requirements. Fixtures are built in temporary directories, never
 //! committed (plan D-12). Every invocation starts from an empty environment.
 
 // These tests build directory trees and start the binary under test; the bans
 // on file access and processes (clippy.toml) apply to Vegapunk itself.
 #![allow(clippy::disallowed_types, clippy::disallowed_methods)]
 
+use std::ffi::OsStr;
 use std::fs;
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -296,6 +300,7 @@ fn s001_cli_01_help_lists_both_commands() {
     for option in [
         "--name <NAME>",
         "--layout <LAYOUT>",
+        "--exclude <PATH>",
         "--json",
         "single",
         "monorepo",
@@ -587,7 +592,9 @@ fn ini_03_ambiguous_then_answered() {
          \x20 frontend   Node.js   frontend/package.json\n\
          Answer with one of:\n\
          \x20 vegapunk init --layout monorepo\n\
-         \x20 vegapunk init --layout single\n"
+         \x20 vegapunk init --layout single\n\
+         Or exclude directories that are not part of the project, such as test fixtures:\n\
+         \x20 vegapunk init --exclude <directory>\n"
     );
     let output = run_in(&dir, &["init", "--layout", "monorepo"]);
     assert_success(&output);
@@ -979,5 +986,242 @@ proptest! {
         let output = run_in(dir.path(), &["project"]);
         let code = output.status.code();
         prop_assert!(code == Some(0) || code == Some(3), "exit code {:?}", code);
+    }
+}
+
+const HEADER: &str =
+    "# Vegapunk project manifest. Format: docs/project.md in the Vegapunk repository.\n";
+
+/// Tree `T` of Spec 002: a root project and a fixture project below it,
+/// with no workspace file, so the layout is ambiguous.
+fn ambiguous_tree(dir: &Path) {
+    tree(
+        dir,
+        &[
+            ("Cargo.toml", "[package]\nname = \"acme\"\n"),
+            ("tests/fixtures/app/package.json", "{}"),
+        ],
+    );
+}
+
+#[test]
+fn s002_ini_01_exclusion_decides_the_layout() {
+    let (_parent, dir) = named_dir("acme");
+    ambiguous_tree(&dir);
+    let output = run_in(&dir, &["init", "--exclude", "tests/fixtures"]);
+    assert_success(&output);
+    assert_eq!(
+        manifest_of(&dir),
+        format!(
+            "{HEADER}schema = 0\n\n[project]\nname = \"acme\"\n\n\
+             [detection]\nexclude = [\"tests/fixtures\"]\n"
+        )
+    );
+    let stdout = text(&output.stdout);
+    assert!(
+        stdout.contains(
+            "\nLayout:    single, detected from Cargo.toml\nExcluded:  \"tests/fixtures\"\n"
+        ),
+        "{stdout}"
+    );
+    assert!(!stdout.contains("tests/fixtures/app"), "{stdout}");
+}
+
+#[test]
+fn s002_ini_01_repeated_path_is_recorded_once() {
+    let (_parent, dir) = named_dir("acme");
+    let output = run_in(
+        &dir,
+        &["init", "--exclude", "b", "--exclude=a", "--exclude", "b"],
+    );
+    assert_success(&output);
+    assert!(
+        manifest_of(&dir).ends_with("\n[detection]\nexclude = [\"a\", \"b\"]\n"),
+        "{}",
+        manifest_of(&dir)
+    );
+}
+
+#[test]
+fn s002_ini_01_invalid_paths_are_usage_errors() {
+    let long = "a".repeat(256);
+    for (path, reason) in [
+        ("../x", "it has a . or .. component"),
+        ("/abs", "it starts with /"),
+        ("a//b", "it has an empty component"),
+        ("a/", "it ends with /"),
+        ("./a", "it has a . or .. component"),
+        ("a/./b", "it has a . or .. component"),
+        ("", "it is empty"),
+        (long.as_str(), "it is longer than 255 characters"),
+        ("a\tb", "it contains a control character"),
+    ] {
+        let (_parent, dir) = named_dir("acme");
+        let before = snapshot(&dir);
+        let output = run_in(&dir, &["init", &format!("--exclude={path}")]);
+        assert_usage_error_without_changes(&output, &dir, &before);
+        let stderr = text(&output.stderr);
+        let shown = path.replace('\t', "\\t");
+        assert_eq!(
+            stderr,
+            format!("error: cannot exclude '{shown}': {reason}\n"),
+            "{path:?}"
+        );
+    }
+    let (_parent, dir) = named_dir("acme");
+    let before = snapshot(&dir);
+    let output = vegapunk_in(&dir)
+        .arg("init")
+        .arg("--exclude")
+        .arg(OsStr::from_bytes(b"f\xffo"))
+        .output()
+        .expect("the binary should start");
+    assert_usage_error_without_changes(&output, &dir, &before);
+    assert_eq!(
+        text(&output.stderr),
+        "error: cannot exclude 'f\u{fffd}o': it is not valid UTF-8\n"
+    );
+    let (_parent, dir) = named_dir("acme");
+    assert_success(&run_in(&dir, &["init", "--exclude", &"é".repeat(255)]));
+}
+
+#[test]
+fn s002_ini_01_path_starting_with_a_dash() {
+    let (_parent, dir) = named_dir("acme");
+    assert_success(&run_in(&dir, &["init", "--exclude=-x"]));
+    assert!(manifest_of(&dir).ends_with("exclude = [\"-x\"]\n"));
+}
+
+#[test]
+fn s002_ini_02_suggestions_quote_every_option() {
+    let (_parent, dir) = named_dir("acme");
+    ambiguous_tree(&dir);
+    let before = snapshot(&dir);
+    let output = run_in(&dir, &["init", "--name", "my app", "--exclude", "it's"]);
+    assert_usage_error_without_changes(&output, &dir, &before);
+    let stderr = text(&output.stderr);
+    let options = "--name='my app' --exclude='it'\\''s'";
+    assert!(
+        stderr.ends_with(&format!(
+            "Answer with one of:\n\
+             \x20 vegapunk init --layout monorepo {options}\n\
+             \x20 vegapunk init --layout single {options}\n\
+             Or exclude directories that are not part of the project, such as test fixtures:\n\
+             \x20 vegapunk init --exclude <directory> {options}\n"
+        )),
+        "{stderr}"
+    );
+    // The suggested command, as a shell passes it.
+    let output = vegapunk_in(&dir)
+        .args([
+            "init",
+            "--layout",
+            "single",
+            "--name=my app",
+            "--exclude=it's",
+        ])
+        .output()
+        .expect("the binary should start");
+    assert_success(&output);
+    assert!(manifest_of(&dir).ends_with("exclude = [\"it's\"]\n"));
+}
+
+#[test]
+fn s002_ini_03_order_of_checks() {
+    let cases: [(&[&str], &str); 4] = [
+        (&["--name= x", "--exclude=../x"], "as the project name"),
+        (&["--exclude=b//", "--exclude=../x"], "cannot exclude 'b//'"),
+        (&["--exclude=../x"], "cannot exclude '../x'"),
+        (&["--exclude=a"], ""),
+    ];
+    for (args, expected) in cases {
+        let (_parent, dir) = named_dir("acme");
+        tree(&dir, &[(".vegapunk/keep", "")]);
+        let output = run_in(&dir, &[&["init"], args].concat());
+        let stderr = text(&output.stderr);
+        if expected.is_empty() {
+            // A valid path reaches the existing `.vegapunk`.
+            assert_eq!(output.status.code(), Some(3), "{stderr}");
+        } else {
+            assert_eq!(output.status.code(), Some(2), "{stderr}");
+            assert!(stderr.contains(expected), "{args:?}: {stderr}");
+        }
+    }
+}
+
+/// Paths that make `acme`'s manifest exactly `bytes` long.
+fn paths_for_size(bytes: usize) -> Vec<String> {
+    let mut paths: Vec<String> = (0..252)
+        .map(|index| format!("{index:03}{}", "a".repeat(252)))
+        .collect();
+    let base = vegapunk::manifest::render(&vegapunk::manifest::Manifest {
+        name: "acme".to_owned(),
+        layout: None,
+        exclude: paths.clone(),
+    })
+    .len();
+    let filler = bytes - base - 4;
+    paths.push(format!("zzz{}", "b".repeat(filler - 3)));
+    paths
+}
+
+#[test]
+fn cfg_04_init_size_boundary() {
+    let limit = vegapunk::manifest::MAX_BYTES;
+    let (_parent, dir) = named_dir("acme");
+    let args = |paths: Vec<String>| -> Vec<String> {
+        let mut args = vec!["init".to_owned()];
+        args.extend(paths.into_iter().map(|path| format!("--exclude={path}")));
+        args
+    };
+    let over = run_in(
+        &dir,
+        &args(paths_for_size(limit + 1))
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+    );
+    assert_eq!(over.status.code(), Some(2));
+    assert_eq!(
+        text(&over.stderr),
+        format!(
+            "error: the manifest would be {} bytes, more than the limit of 65536\n\
+             Exclude fewer directories, or shorter paths.\n",
+            limit + 1
+        )
+    );
+    assert!(!dir.join(".vegapunk").exists());
+    let at_limit = run_in(
+        &dir,
+        &args(paths_for_size(limit))
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+    );
+    assert_success(&at_limit);
+    assert_eq!(manifest_of(&dir).len(), limit);
+    assert_success(&run_in(&dir, &["project"]));
+}
+
+#[test]
+fn s002_prj_01_init_json_excluded() {
+    for (args, expected) in [
+        (
+            &["init", "--json", "--exclude=b", "--exclude=a"][..],
+            "[\n      \"a\",\n      \"b\"\n    ]",
+        ),
+        (&["init", "--json"][..], "[]"),
+    ] {
+        let (_parent, dir) = named_dir("acme");
+        for output in [run_in(&dir, args), run_in(&dir, &["project", "--json"])] {
+            assert_success(&output);
+            let stdout = text(&output.stdout);
+            assert!(
+                stdout.contains(&format!(
+                    "\n  \"detection\": {{\n    \"excluded\": {expected},\n    \"complete\": true,"
+                )),
+                "{stdout}"
+            );
+        }
     }
 }
