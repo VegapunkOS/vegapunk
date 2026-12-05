@@ -58,6 +58,8 @@ Excluded:  "tests/fixtures"
 Components:
   .   Node.js   package.json
 
+Repository: nothing found
+
 Detection: complete
 ```
 

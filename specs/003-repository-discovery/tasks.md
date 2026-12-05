@@ -110,16 +110,16 @@ pub const LISTED_HIDDEN: [&str; 7];
 
 ### Task 4 · RD-004 · Reports
 
-- **Status:** Not started
+- **Status:** Done. The tests were red as a compile failure (no `repository` function, no `findings` field). Passing the findings from `init` and `project` was moved here from RD-005, because every whole-report test changes with the section: `prj_02_text_report_matches_d11`, `prj_01_reports_and_changes_nothing`, and the README transcript gained `Repository: nothing found`. RD-005 keeps the black-box tests of the criteria.
 - **Depends on:** RD-001, RD-002
 - **Size:** S
 - **Covers:** 003-REP-01, 003-REP-02 (D-06)
 - **Deliverables:** `src/report.rs`; `Report` gains `findings: &[Finding]`.
 
-- [ ] **Step 1: Write the failing tests:** `rep_01_repository_rows` (exact text for a set of findings with Git's four heads); `rep_01_evidence_is_shortened_after_three`; `rep_01_three_paths_are_not_shortened`; `rep_01_not_found_row` and `rep_01_not_found_when_incomplete`; `rep_01_nothing_found` (complete and incomplete); `rep_02_json_repository_shape` (key order, `head` for Git and null for others, every path); `rep_02_discovery_gap_text` (`stopped at 1,000 entries in .github/workflows`).
-- [ ] **Step 2: Run** `cargo test --locked --lib report`: failures.
-- [ ] **Step 3: Implement** D-06.
-- [ ] **Step 4: Run** the tests and `scripts/check`. **Commit:** `Show the repository's findings in both reports`.
+- [x] **Step 1: Write the failing tests:** `rep_01_repository_rows` (exact text for a set of findings with Git's four heads); `rep_01_evidence_is_shortened_after_three`; `rep_01_three_paths_are_not_shortened`; `rep_01_not_found_row` and `rep_01_not_found_when_incomplete`; `rep_01_nothing_found` (complete and incomplete); `rep_02_json_repository_shape` (key order, `head` for Git and null for others, every path); `rep_02_discovery_gap_text` (`stopped at 1,000 entries in .github/workflows`).
+- [x] **Step 2: Run** `cargo test --locked --lib report`: failures.
+- [x] **Step 3: Implement** D-06.
+- [x] **Step 4: Run** the tests and `scripts/check`. **Commit:** `Show the repository's findings in both reports`.
 
 **Done when:** the tests pass.
 
