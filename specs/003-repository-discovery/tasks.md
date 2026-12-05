@@ -93,7 +93,7 @@ pub const LISTED_HIDDEN: [&str; 7];
 
 ### Task 3 · RD-003 · The walk lists hidden directories and reads the head
 
-- **Status:** Not started
+- **Status:** Done. The new tests were red as a compile failure (no `HeadFile`, `HEAD_BYTES`, or `hidden_entries`); mutation testing in RD-007 checks that each one bites. `files.rs`'s private `Entry` became `Named`, to free the name for `discover::Entry`. Spec 001's `det_01_hidden_and_listed_dirs_are_skipped` compared the whole listing, so it now expects `.git` as Git's evidence; its assertion that no marker counts is unchanged. While writing the walk, the spec's wording on excluded entries was aligned with 002-DET-02: exclusion applies to directories only, so an excluded file name still proves its finding (003-DIS-03, plan D-02).
 - **Depends on:** RD-002
 - **Size:** M
 - **Covers:** 003-DIS-05, 003-DET-01, the reading part of 003-VCS-02, 003-FS-01 (D-02, D-05)
@@ -101,10 +101,10 @@ pub const LISTED_HIDDEN: [&str; 7];
 
 **Interfaces (produces):** `Limits { entries, file_bytes, hidden_entries }`, with `LIMITS.hidden_entries == 1_000`; `HEAD_BYTES == 1024`; `walk` fills `discovered` and `head`.
 
-- [ ] **Step 1: Write the failing tests:** `dis_05_listed_hidden_directories_are_listed` (each of the seven, and the names found there); `dis_05_nothing_below_is_listed` (unreadable `.git/hooks` and `.github/ISSUE_TEMPLATE`: no gap; `.github/ISSUE_TEMPLATE/AGENTS.md` not found); `dis_05_listed_hidden_file_is_not_listed`; `dis_05_hidden_budget_is_separate` (paired fixtures: at the walk's budget with hidden entries, still complete; and the same over the hidden limit, a discovery gap, the walk going on); `dis_05_excluded_hidden_directory_is_not_entered`; `dis_03_excluded_directory_marker_is_no_evidence`; `dis_03_symbolic_links_prove_nothing` (at `.github`, `.github/workflows`, `.git`, `docs/adr`, `README.md`); `vcs_02_read_head` (regular file, FIFO under a timeout, directory, symbolic link, second hard link, 1,024 and 1,025 bytes, unreadable); `s003_det_01_discovery_gap_keeps_the_layout`; `s003_det_01_unreadable_git_is_a_discovery_gap`; `s003_det_01_layout_table_is_unchanged` (`monorepo` with an entry-limit gap after a declaration and two project directories); `s003_fs_01_hidden_project_markers_are_ignored` (`.github/workflows/Cargo.toml` is no component).
-- [ ] **Step 2: Run** `cargo test --locked --lib files detect`: failures.
-- [ ] **Step 3: Implement** D-02 and D-05. Extend the `det_06` property test's pool with discovery markers at their places and elsewhere.
-- [ ] **Step 4: Run** the tests and `scripts/check`. **Commit:** `List the hidden directories discovery needs and read the head`.
+- [x] **Step 1: Write the failing tests:** `dis_05_listed_hidden_directories_are_listed` (each of the seven, and the names found there); `dis_05_nothing_below_is_listed` (unreadable `.git/hooks` and `.github/ISSUE_TEMPLATE`: no gap; `.github/ISSUE_TEMPLATE/AGENTS.md` not found); `dis_05_listed_hidden_file_is_not_listed`; `dis_05_hidden_budget_is_separate` (paired fixtures: at the walk's budget with hidden entries, still complete; and the same over the hidden limit, a discovery gap, the walk going on); `dis_05_excluded_hidden_directory_is_not_entered`; `dis_03_excluded_directory_marker_is_no_evidence`; `dis_03_symbolic_links_prove_nothing` (at `.github`, `.github/workflows`, `.git`, `docs/adr`, `README.md`); `vcs_02_read_head` (regular file, FIFO under a timeout, directory, symbolic link, second hard link, 1,024 and 1,025 bytes, unreadable); `s003_det_01_discovery_gap_keeps_the_layout`; `s003_det_01_unreadable_git_is_a_discovery_gap`; `s003_det_01_layout_table_is_unchanged` (`monorepo` with an entry-limit gap after a declaration and two project directories); `s003_fs_01_hidden_project_markers_are_ignored` (`.github/workflows/Cargo.toml` is no component).
+- [x] **Step 2: Run** `cargo test --locked --lib files detect`: failures.
+- [x] **Step 3: Implement** D-02 and D-05. Extend the `det_06` property test's pool with discovery markers at their places and elsewhere.
+- [x] **Step 4: Run** the tests and `scripts/check`. **Commit:** `List the hidden directories discovery needs and read the head`.
 
 **Done when:** the tests pass and every Spec 001 and 002 walk test passes unchanged.
 

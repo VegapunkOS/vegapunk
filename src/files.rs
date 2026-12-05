@@ -15,7 +15,8 @@ use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
-use crate::detect::{Gap, GapKind, Listing, RelPath, RootFile, is_marker};
+use crate::detect::{Gap, GapKind, HeadFile, Listing, RelPath, RootFile, is_marker};
+use crate::discover::{self, Entry};
 use crate::error::Error;
 use crate::manifest::{MAX_BYTES, PATH};
 
@@ -366,20 +367,27 @@ fn publish_replacement(
     fs::rename(root.join(TEMPORARY), root.join(PATH)).map_err(step("rename"))
 }
 
-/// How much detection may read (001-DET-05).
+/// How much detection may read (001-DET-05, 003-DIS-05).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Limits {
-    /// Directory entries listed, every entry counted.
+    /// Directory entries the walk lists, every entry counted.
     pub entries: usize,
     /// Bytes read from a file whose contents are checked.
     pub file_bytes: u64,
+    /// Entries listed in each listed hidden directory, counted apart from
+    /// the walk's.
+    pub hidden_entries: usize,
 }
 
 /// The limits documented in `docs/project.md`.
 pub const LIMITS: Limits = Limits {
     entries: 100_000,
     file_bytes: 1024 * 1024,
+    hidden_entries: 1_000,
 };
+
+/// The most Vegapunk reads of `.git/HEAD` (003-VCS-02).
+pub const HEAD_BYTES: usize = 1024;
 
 /// Directories that are never entered, besides hidden ones (001-DET-01).
 const SKIPPED: &[&[u8]] = &[
@@ -396,6 +404,8 @@ const SKIPPED: &[&[u8]] = &[
 
 /// Lists the markers below `root`, within `limits` (plan D-05), without
 /// entering the directories in `exclude`, which must be sorted (002-DET-01).
+/// It also lists the listed hidden directories, collects the entries that
+/// match a discovery marker, and reads `.git/HEAD` (Spec 003, plan D-02).
 ///
 /// # Errors
 ///
@@ -406,13 +416,24 @@ pub fn walk(root: &Path, limits: &Limits, exclude: &[String]) -> Result<Listing,
     let mut remaining = limits.entries;
     let mut pending = vec![RelPath::root()];
     while let Some(directory) = pending.pop() {
-        let entries = match list(&absolute(root, &directory), remaining, directory.is_root()) {
+        // A listed hidden directory has a budget of its own, and the walk
+        // goes on past it (003-DIS-05, 003-DET-01).
+        let hidden = directory.has_hidden_component();
+        let budget = if hidden {
+            limits.hidden_entries
+        } else {
+            remaining
+        };
+        let entries = match list(&absolute(root, &directory), budget, directory.is_root()) {
             Listed::Entries(entries) => entries,
             Listed::OverBudget => {
                 listing.gaps.push(Gap {
                     kind: GapKind::EntryLimit,
                     path: directory,
                 });
+                if hidden {
+                    continue;
+                }
                 break;
             }
             Listed::Failed(source, _) if directory.is_root() => {
@@ -425,7 +446,9 @@ pub fn walk(root: &Path, limits: &Limits, exclude: &[String]) -> Result<Listing,
             Listed::Failed(_, listed) => {
                 // The entries listed before the failure were work done, so
                 // they count, even though none of them is used.
-                remaining = remaining.saturating_sub(listed);
+                if !hidden {
+                    remaining = remaining.saturating_sub(listed);
+                }
                 listing.gaps.push(Gap {
                     kind: GapKind::Unreadable,
                     path: directory,
@@ -433,21 +456,37 @@ pub fn walk(root: &Path, limits: &Limits, exclude: &[String]) -> Result<Listing,
                 continue;
             }
         };
-        remaining = remaining.saturating_sub(entries.len());
+        if !hidden {
+            remaining = remaining.saturating_sub(entries.len());
+        }
         let mut subdirectories = Vec::new();
         for entry in entries {
             let path = join(&directory, &entry.name);
             match entry.kind {
-                EntryKind::Directory if !skipped(&entry.name) && !excluded(exclude, &path) => {
-                    subdirectories.push(path);
-                }
-                EntryKind::File if is_marker(&entry.name) => {
-                    if directory.is_root() {
-                        read_root_file(root, &entry.name, limits, &mut listing);
+                EntryKind::Directory if !excluded(exclude, &path) => {
+                    if discover::marker(&directory, &entry.name, Entry::Directory).is_some() {
+                        listing.discovered.push((path.clone(), Entry::Directory));
                     }
-                    listing.markers.push(path);
+                    if enter(&path, &entry.name) {
+                        subdirectories.push(path);
+                    }
                 }
-                _ => {}
+                EntryKind::File => {
+                    // Spec 001's markers never count in a hidden directory.
+                    if !hidden && is_marker(&entry.name) {
+                        if directory.is_root() {
+                            read_root_file(root, &entry.name, limits, &mut listing);
+                        }
+                        listing.markers.push(path.clone());
+                    }
+                    if discover::marker(&directory, &entry.name, Entry::File).is_some() {
+                        listing.discovered.push((path.clone(), Entry::File));
+                    }
+                    if directory.as_bytes() == b".git" && entry.name == b"HEAD" {
+                        listing.head = read_head(&absolute(root, &path));
+                    }
+                }
+                EntryKind::Directory | EntryKind::Other => {}
             }
         }
         // Visit subdirectories in sorted order: the stack pops the last first.
@@ -463,14 +502,14 @@ enum EntryKind {
     Other,
 }
 
-struct Entry {
+struct Named {
     name: Vec<u8>,
     kind: EntryKind,
 }
 
 enum Listed {
     /// Every entry, sorted by name bytes.
-    Entries(Vec<Entry>),
+    Entries(Vec<Named>),
     /// The directory has more entries than the budget left.
     OverBudget,
     /// Listing failed, at the start or partway, after listing this many entries.
@@ -535,7 +574,7 @@ fn collect(
         }
         listed += 1;
         match kind {
-            Ok(kind) => entries.push(Entry { name, kind }),
+            Ok(kind) => entries.push(Named { name, kind }),
             // The directory fails, but listing goes on, so that the budget it
             // uses does not depend on where this entry came (001-DET-06).
             Err(error) => {
@@ -559,8 +598,17 @@ fn excluded(exclude: &[String], path: &RelPath) -> bool {
         .is_ok()
 }
 
-fn skipped(name: &[u8]) -> bool {
-    name.starts_with(b".") || SKIPPED.contains(&name)
+/// Whether the walk enters the directory at `path`, named `name`: a listed
+/// hidden directory, or a directory with no hidden component whose name is
+/// not skipped (001-DET-01, 003-DIS-05).
+fn enter(path: &RelPath, name: &[u8]) -> bool {
+    if discover::LISTED_HIDDEN
+        .iter()
+        .any(|listed| listed.as_bytes() == path.as_bytes())
+    {
+        return true;
+    }
+    !path.has_hidden_component() && !SKIPPED.contains(&name)
 }
 
 fn join(directory: &RelPath, name: &[u8]) -> RelPath {
@@ -601,6 +649,27 @@ fn read_root_file(root: &Path, name: &[u8], limits: &Limits, listing: &mut Listi
     }
 }
 
+/// Reads `.git/HEAD`: a regular file with one link, checked on the open
+/// handle, of at most [`HEAD_BYTES`] (003-VCS-02, 003-FS-01).
+fn read_head(path: &Path) -> HeadFile {
+    let read = || -> std::io::Result<Vec<u8>> {
+        let file = fs::File::open(path)?;
+        let metadata = file.metadata()?;
+        if !metadata.is_file() || metadata.nlink() != 1 {
+            return Err(std::io::Error::other("not a regular file with one link"));
+        }
+        let mut contents = Vec::new();
+        let limit = u64::try_from(HEAD_BYTES).unwrap_or(u64::MAX);
+        file.take(limit.saturating_add(1))
+            .read_to_end(&mut contents)?;
+        Ok(contents)
+    };
+    match read() {
+        Ok(contents) if contents.len() <= HEAD_BYTES => HeadFile::Read(contents),
+        Ok(_) | Err(_) => HeadFile::Unusable,
+    }
+}
+
 /// Reads a regular file of at most `limit` bytes: `None` if it is larger.
 /// The file type is checked on the opened handle.
 fn read_limited(path: &Path, limit: u64) -> std::io::Result<Option<Vec<u8>>> {
@@ -630,6 +699,7 @@ mod tests {
     const LARGE: Limits = Limits {
         entries: 1_000,
         file_bytes: 1024,
+        hidden_entries: 1_000,
     };
 
     fn make(root: &Path, files: &[&str]) {
@@ -711,7 +781,14 @@ mod tests {
             ],
         );
         let listing = walk(dir.path(), &LARGE, &[]).unwrap();
-        assert_eq!(listing, Listing::default());
+        // No marker counts; `.git` itself is now Git's evidence (Spec 003).
+        assert_eq!(
+            listing,
+            Listing {
+                discovered: vec![(RelPath::from_bytes(b".git".to_vec()), Entry::Directory)],
+                ..Listing::default()
+            }
+        );
     }
 
     #[test]
@@ -1410,6 +1487,337 @@ mod tests {
         assert_eq!(describe(null.file_type()), "a device");
     }
 
+    fn discovered(listing: &Listing) -> Vec<String> {
+        listing
+            .discovered
+            .iter()
+            .map(|(path, entry)| match entry {
+                Entry::File => path.display(),
+                Entry::Directory => format!("{}/", path.display()),
+            })
+            .collect()
+    }
+
+    fn mkdirs(root: &Path, directories: &[&str]) {
+        for directory in directories {
+            fs::create_dir_all(root.join(directory)).expect("a directory");
+        }
+    }
+
+    #[test]
+    fn dis_05_listed_hidden_directories_are_listed() {
+        let dir = tempfile::tempdir().unwrap();
+        make(
+            dir.path(),
+            &[
+                ".git/HEAD",
+                ".github/workflows/ci.yml",
+                ".github/CODEOWNERS",
+                ".circleci/config.yml",
+                ".buildkite/pipeline.yml",
+                ".claude/CLAUDE.md",
+            ],
+        );
+        mkdirs(dir.path(), &[".cursor/rules"]);
+        let listing = walk(dir.path(), &LARGE, &[]).unwrap();
+        assert_eq!(
+            discovered(&listing),
+            [
+                ".git/",
+                ".buildkite/pipeline.yml",
+                ".circleci/config.yml",
+                ".claude/CLAUDE.md",
+                ".cursor/rules/",
+                ".github/CODEOWNERS",
+                ".github/workflows/ci.yml",
+            ]
+        );
+        assert!(listing.gaps.is_empty(), "{:?}", listing.gaps);
+        assert_eq!(listing.head, HeadFile::Read(Vec::new()));
+    }
+
+    #[test]
+    fn dis_05_nothing_below_is_listed() {
+        let dir = tempfile::tempdir().unwrap();
+        make(
+            dir.path(),
+            &[
+                ".github/ISSUE_TEMPLATE/AGENTS.md",
+                ".git/AGENTS.md",
+                ".git/hooks/pre-commit",
+                ".config/jest.config.js",
+                ".vscode/AGENTS.md",
+                ".cursor/rules/AGENTS.md",
+            ],
+        );
+        let listing = walk(dir.path(), &LARGE, &[]).unwrap();
+        assert_eq!(discovered(&listing), [".git/", ".cursor/rules/"]);
+        assert!(listing.gaps.is_empty());
+        if !permissions_apply() {
+            eprintln!("skipped: permissions do not stop this user (root?)");
+            return;
+        }
+        let unreadable = [".git/hooks", ".github/ISSUE_TEMPLATE", ".cursor/rules"];
+        for path in unreadable {
+            fs::set_permissions(dir.path().join(path), fs::Permissions::from_mode(0o000)).unwrap();
+        }
+        let listing = walk(dir.path(), &LARGE, &[]);
+        for path in unreadable {
+            fs::set_permissions(dir.path().join(path), fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        // A listing would have failed, so no gap shows that none was tried.
+        assert!(listing.unwrap().gaps.is_empty());
+    }
+
+    #[test]
+    fn dis_05_listed_hidden_file_is_not_listed() {
+        let dir = tempfile::tempdir().unwrap();
+        make(dir.path(), &[".github", ".cursor", ".git/HEAD/x"]);
+        let listing = walk(dir.path(), &LARGE, &[]).unwrap();
+        assert_eq!(discovered(&listing), [".git/"]);
+        assert!(listing.gaps.is_empty());
+        assert_eq!(
+            listing.head,
+            HeadFile::NotRead,
+            "a HEAD directory is not read"
+        );
+    }
+
+    #[test]
+    fn dis_05_hidden_budget_is_separate() {
+        let dir = tempfile::tempdir().unwrap();
+        make(
+            dir.path(),
+            &[
+                "Cargo.toml",
+                "z/go.mod",
+                ".git/HEAD",
+                ".github/workflows/a.yml",
+                ".github/workflows/b.yml",
+                ".github/workflows/c.yml",
+            ],
+        );
+        // The walk lists five entries: four at the root and one in `z`. The
+        // hidden directories list five more, against their own limit.
+        let limits = Limits {
+            entries: 5,
+            hidden_entries: 3,
+            ..LARGE
+        };
+        let at_budget = walk(dir.path(), &limits, &[]).unwrap();
+        assert!(at_budget.gaps.is_empty(), "{:?}", at_budget.gaps);
+        assert_eq!(markers(&at_budget), ["Cargo.toml", "z/go.mod"]);
+        assert_eq!(discovered(&at_budget).len(), 4);
+        let one_less = Limits {
+            entries: 4,
+            ..limits
+        };
+        let over = walk(dir.path(), &one_less, &[]).unwrap();
+        assert_eq!(over.gaps, [gap(GapKind::EntryLimit, "z")]);
+        // A fourth workflow passes the hidden limit: a gap there, and the walk
+        // goes on to `z`.
+        make(dir.path(), &[".github/workflows/d.yml"]);
+        let hidden_over = walk(dir.path(), &limits, &[]).unwrap();
+        assert_eq!(
+            hidden_over.gaps,
+            [gap(GapKind::EntryLimit, ".github/workflows")]
+        );
+        assert_eq!(markers(&hidden_over), ["Cargo.toml", "z/go.mod"]);
+        assert_eq!(discovered(&hidden_over), [".git/"]);
+    }
+
+    #[test]
+    fn dis_05_excluded_hidden_directory_is_not_entered() {
+        let dir = tempfile::tempdir().unwrap();
+        make(
+            dir.path(),
+            &[".github/workflows/ci.yml", ".github/CODEOWNERS"],
+        );
+        let none = walk(dir.path(), &LARGE, &excluded(&[".github"])).unwrap();
+        assert!(none.discovered.is_empty());
+        let some = walk(dir.path(), &LARGE, &excluded(&[".github/workflows"])).unwrap();
+        assert_eq!(discovered(&some), [".github/CODEOWNERS"]);
+    }
+
+    #[test]
+    fn dis_03_excluded_directory_marker_is_no_evidence() {
+        let dir = tempfile::tempdir().unwrap();
+        mkdirs(dir.path(), &["docs/adr", ".cursor/rules"]);
+        make(dir.path(), &["AGENTS.md"]);
+        let all = walk(dir.path(), &LARGE, &[]).unwrap();
+        assert_eq!(
+            discovered(&all),
+            ["AGENTS.md", ".cursor/rules/", "docs/adr/"]
+        );
+        for (exclude, left) in [
+            ("docs/adr", vec!["AGENTS.md", ".cursor/rules/"]),
+            ("docs", vec!["AGENTS.md", ".cursor/rules/"]),
+            (".cursor/rules", vec!["AGENTS.md", "docs/adr/"]),
+            // Exclusion applies to directories only (002-DET-02).
+            (
+                "AGENTS.md",
+                vec!["AGENTS.md", ".cursor/rules/", "docs/adr/"],
+            ),
+        ] {
+            let listing = walk(dir.path(), &LARGE, &excluded(&[exclude])).unwrap();
+            assert_eq!(discovered(&listing), left, "{exclude}");
+        }
+    }
+
+    #[test]
+    fn dis_03_symbolic_links_prove_nothing() {
+        let outside = tempfile::tempdir().unwrap();
+        make(
+            outside.path(),
+            &[
+                "github/workflows/ci.yml",
+                "git/HEAD",
+                "workflows/ci.yml",
+                "README.md",
+                "AGENTS.md",
+            ],
+        );
+        mkdirs(outside.path(), &["adr"]);
+        fs::write(outside.path().join("git/HEAD"), "ref: refs/heads/main\n").unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let link = |target: &str, at: &str| {
+            std::os::unix::fs::symlink(outside.path().join(target), dir.path().join(at)).unwrap();
+        };
+        link("github", ".github");
+        link("git", ".git");
+        link("README.md", "README.md");
+        link("AGENTS.md", "AGENTS.md");
+        mkdirs(dir.path(), &["docs"]);
+        link("adr", "docs/adr");
+        let listing = walk(dir.path(), &LARGE, &[]).unwrap();
+        assert!(listing.discovered.is_empty(), "{:?}", discovered(&listing));
+        assert_eq!(listing.head, HeadFile::NotRead);
+        // A real `.github` with a linked `workflows`.
+        let other = tempfile::tempdir().unwrap();
+        mkdirs(other.path(), &[".github"]);
+        std::os::unix::fs::symlink(
+            outside.path().join("workflows"),
+            other.path().join(".github/workflows"),
+        )
+        .unwrap();
+        assert!(
+            walk(other.path(), &LARGE, &[])
+                .unwrap()
+                .discovered
+                .is_empty()
+        );
+    }
+
+    /// The head the walk reads from a `.git` set up by `prepare`.
+    fn head_of(prepare: impl FnOnce(&Path)) -> HeadFile {
+        let dir = tempfile::tempdir().unwrap();
+        mkdirs(dir.path(), &[".git"]);
+        prepare(&dir.path().join(".git"));
+        walk(dir.path(), &LARGE, &[]).unwrap().head
+    }
+
+    #[test]
+    fn vcs_02_read_head() {
+        let valid = b"ref: refs/heads/main\n".to_vec();
+        assert_eq!(
+            head_of(|git| fs::write(git.join("HEAD"), &valid).unwrap()),
+            HeadFile::Read(valid.clone())
+        );
+        assert_eq!(head_of(|_| {}), HeadFile::NotRead, "missing");
+        assert_eq!(
+            head_of(|git| fs::write(git.join("head"), &valid).unwrap()),
+            HeadFile::NotRead,
+            "case"
+        );
+        assert_eq!(
+            head_of(|git| mkfifo(&git.join("HEAD"))),
+            HeadFile::NotRead,
+            "a FIFO is never opened"
+        );
+        assert_eq!(
+            head_of(|git| {
+                fs::write(git.join("real"), &valid).unwrap();
+                std::os::unix::fs::symlink(git.join("real"), git.join("HEAD")).unwrap();
+            }),
+            HeadFile::NotRead,
+            "a symbolic link is never followed"
+        );
+        assert_eq!(
+            head_of(|git| {
+                fs::write(git.join("HEAD"), &valid).unwrap();
+                fs::hard_link(git.join("HEAD"), git.join("alias")).unwrap();
+            }),
+            HeadFile::Unusable,
+            "a second hard link"
+        );
+        let full = vec![b'a'; HEAD_BYTES];
+        assert_eq!(
+            head_of(|git| fs::write(git.join("HEAD"), &full).unwrap()),
+            HeadFile::Read(full.clone())
+        );
+        let over = vec![b'a'; HEAD_BYTES + 1];
+        assert_eq!(
+            head_of(|git| fs::write(git.join("HEAD"), &over).unwrap()),
+            HeadFile::Unusable
+        );
+        if permissions_apply() {
+            assert_eq!(
+                head_of(|git| {
+                    fs::write(git.join("HEAD"), &valid).unwrap();
+                    fs::set_permissions(git.join("HEAD"), fs::Permissions::from_mode(0o000))
+                        .unwrap();
+                }),
+                HeadFile::Unusable,
+                "unreadable"
+            );
+        }
+        // HEAD is read only in the root `.git`.
+        let dir = tempfile::tempdir().unwrap();
+        make(dir.path(), &["sub/.git/HEAD", ".github/HEAD"]);
+        assert_eq!(
+            walk(dir.path(), &LARGE, &[]).unwrap().head,
+            HeadFile::NotRead
+        );
+    }
+
+    #[test]
+    fn s003_det_01_unreadable_git_is_a_discovery_gap() {
+        if !permissions_apply() {
+            eprintln!("skipped: permissions do not stop this user (root?)");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        make(dir.path(), &["Cargo.toml", ".git/HEAD"]);
+        let git = dir.path().join(".git");
+        fs::set_permissions(&git, fs::Permissions::from_mode(0o000)).unwrap();
+        let listing = walk(dir.path(), &LARGE, &[]);
+        fs::set_permissions(&git, fs::Permissions::from_mode(0o755)).unwrap();
+        let listing = listing.unwrap();
+        assert_eq!(listing.gaps, [gap(GapKind::Unreadable, ".git")]);
+        assert_eq!(discovered(&listing), [".git/"]);
+        assert_eq!(listing.head, HeadFile::NotRead);
+        let detection = analyze(&listing);
+        assert_eq!(detection.layout, crate::detect::Detected::Single);
+        assert!(!detection.complete());
+    }
+
+    #[test]
+    fn s003_fs_01_hidden_project_markers_are_ignored() {
+        let dir = tempfile::tempdir().unwrap();
+        make(
+            dir.path(),
+            &[
+                "Cargo.toml",
+                ".github/workflows/Cargo.toml",
+                ".github/package.json",
+                ".git/go.mod",
+            ],
+        );
+        let listing = walk(dir.path(), &LARGE, &[]).unwrap();
+        assert_eq!(markers(&listing), ["Cargo.toml"]);
+        assert_eq!(listing.root_files.len(), 1);
+    }
+
     #[test]
     fn det_05_limits_match_the_documentation() {
         assert_eq!(
@@ -1417,8 +1825,10 @@ mod tests {
             Limits {
                 entries: 100_000,
                 file_bytes: 1_048_576,
+                hidden_entries: 1_000,
             }
         );
+        assert_eq!(HEAD_BYTES, 1024);
     }
 
     /// Runs `check` with `dir`'s permissions set to `mode`, then restores them.
@@ -1689,6 +2099,19 @@ mod tests {
         "node_modules/y/package.json",
         ".git/Cargo.toml",
         "z/README.md",
+        // Discovery markers, at their places and elsewhere (003-DIS-06).
+        ".git/HEAD",
+        ".github/workflows/ci.yml",
+        ".github/workflows/notes.txt",
+        ".github/ISSUE_TEMPLATE/AGENTS.md",
+        ".cursor/rules/x.md",
+        "docs/adr/0001.md",
+        "AGENTS.md",
+        "a/AGENTS.md",
+        "README.md",
+        "Jenkinsfile",
+        "a/Jenkinsfile",
+        "a/eslint.config.js",
     ];
 
     proptest! {
