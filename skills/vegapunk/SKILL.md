@@ -24,16 +24,16 @@ vegapunk init
 ```
 
 - **Exit code 0:** the project is adopted. Summarize what Vegapunk found for the user.
-- **Exit code 2, `cannot tell whether this directory is one project or a monorepo`:** Vegapunk found projects in several directories and needs two decisions. Continue below.
+- **Exit code 2, `cannot tell whether this directory is one project or a monorepo`:** Vegapunk needs the layout, and perhaps directories to exclude. Continue below.
 - **Exit code 2, `cannot use '…' as the project name`:** the directory's name breaks the name rules. Ask the user for a name and pass it as `--name=<name>`, for example `vegapunk init --name=my-project`.
 - **Exit code 3, `.vegapunk already exists`:** run `vegapunk project` to see the project. If it says that `.vegapunk` exists without a manifest, tell the user what `.vegapunk` contains and leave it, and everything in it, as it is: it may be an interrupted `vegapunk init`, or files someone keeps there.
 
 ### When the layout is undecided
 
-The message says why Vegapunk cannot decide: projects in several directories, a workspace file that declares fewer than two, or detection that is incomplete, with the gap it names (a directory that could not be read, a file too large to read or that could not be parsed). It lists the directories where it found projects, and may add `By their names, these may be examples or test fixtures:` with some of them. Names are only hints: `packages/demo` can be a real package, and a fixture can have any name.
+The message says why Vegapunk cannot decide: projects in several directories, a workspace file that declares fewer than two, or detection that is incomplete, with each gap it names (a directory with too many entries or that could not be read, or a file too large to read or that could not be parsed). It lists the directories where it found projects, and may add `By their names, these may be examples or test fixtures:` with some of them. Names are only hints: `packages/demo` can be a real package, and a fixture can have any name.
 
 1. **Look into each listed directory.** Read its README or package manifest, inside the project only, to judge whether it is part of the project or an example, a test fixture, or vendored code.
-2. **Propose answers to the user, with one reason each:** which directories to exclude from detection, if any, and whether the rest is one project (`single`) or several projects in one repository (`monorepo`). When the message names a detection gap, report it as the message words it; excluding the directory it names, or deciding the layout, settles the question.
+2. **Propose answers to the user, with one reason each:** which directories to exclude from detection, if any, and whether the rest is one project (`single`) or several projects in one repository (`monorepo`). When the message names a detection gap, report it as the message words it. Deciding the layout always settles the question; excluding helps only when the gap is in a subdirectory, since a root file such as `Cargo.toml` and the project directory itself cannot be excluded.
 3. **Wait for the user's answer.** Then build the command from what they chose, not from your proposal. For example, if they exclude `examples/demo` and choose a monorepo:
 
    ```console

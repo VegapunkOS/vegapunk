@@ -832,6 +832,68 @@ fn int_07_moved_directory_is_refused() {
 }
 
 #[test]
+fn int_07_symbolic_link_at_the_old_path_is_refused() {
+    let (parent, dir) = named_dir("tool-dir");
+    tree(&dir, &[("Cargo.toml", "[package]\n")]);
+    let mut running = Running::start(&dir, &["init", "--interactive"]);
+    running.wait_for("Project name [tool-dir]: ");
+    let moved = parent.path().join("moved");
+    fs::rename(&dir, &moved).expect("renamed");
+    std::os::unix::fs::symlink(&moved, &dir).expect("a symbolic link");
+    running.write(b"\n");
+    running.close();
+    let (output, timed_out) = running.finish();
+    assert!(!timed_out);
+    assert_eq!(code(output.status), Some(3), "{}", text(&output.stderr));
+    assert!(text(&output.stderr).contains("moved or replaced"));
+    assert_nothing_created(&moved);
+}
+
+#[test]
+fn int_07_unreadable_identity_is_not_a_move() {
+    if !permissions_apply() {
+        return;
+    }
+    let (parent, dir) = named_dir("tool-dir");
+    tree(&dir, &[("Cargo.toml", "[package]\n")]);
+    let mut running = Running::start(&dir, &["init", "--interactive"]);
+    running.wait_for("Project name [tool-dir]: ");
+    fs::set_permissions(parent.path(), fs::Permissions::from_mode(0o600)).expect("chmod");
+    running.write(b"\n");
+    running.close();
+    let (output, timed_out) = running.finish();
+    fs::set_permissions(parent.path(), fs::Permissions::from_mode(0o755)).expect("chmod back");
+    assert!(!timed_out);
+    assert_eq!(code(output.status), Some(3));
+    let stderr = text(&output.stderr);
+    assert!(!stderr.contains("moved or replaced"), "{stderr}");
+    assert!(
+        stderr.contains("Same as: vegapunk init --name='tool-dir'\n"),
+        "{stderr}"
+    );
+    assert_nothing_created(&dir);
+}
+
+#[test]
+fn int_06_diagnostics_survive_few_descriptors() {
+    for args in ["--bad", "init --bad", "project --bad", "config --bad"] {
+        let output = Command::new("/bin/sh")
+            .arg("-c")
+            .arg(format!("ulimit -n 4 && exec \"$0\" {args}"))
+            .arg(env!("CARGO_BIN_EXE_vegapunk"))
+            .env_clear()
+            .output()
+            .expect("a shell");
+        assert_eq!(code(output.status), Some(2), "{args}");
+        assert!(
+            text(&output.stderr).starts_with("error: "),
+            "{args}: {:?}",
+            text(&output.stderr)
+        );
+    }
+}
+
+#[test]
 fn int_07_failed_walk_after_exclusions_ends_as_the_command() {
     if !permissions_apply() {
         return;

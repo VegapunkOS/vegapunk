@@ -217,9 +217,9 @@ pub fn init_interactive(
     )
 }
 
-/// The end of the interview: checks the size of the manifest and that the
-/// project directory is still the one it started in, shows the equivalent
-/// command, and runs it (004-INT-07).
+/// The end of the interview: checks the size of the manifest, shows the
+/// equivalent command, checks that the project directory is still the one it
+/// started in, and runs the command (004-INT-07).
 #[allow(clippy::too_many_arguments)]
 fn finish(
     root: &Path,
@@ -238,14 +238,17 @@ fn finish(
         layout,
         exclude: exclude.clone(),
     }))?;
-    if files::identity(root).ok() != Some(identity) {
-        return Err(Error::Moved);
-    }
     if questions.asked() {
         questions.show(&format!(
             "Same as: {}\n",
             report::equivalent(layout, name, &exclude, options.json)
         ))?;
+    }
+    // Checked last, after any write that could wait, so that no person or
+    // process controls the time between the check and the command. A path
+    // that cannot be read is left to the command's own checks.
+    if matches!(files::identity(root), Ok(now) if now != identity) {
+        return Err(Error::Moved);
     }
     init(
         root,

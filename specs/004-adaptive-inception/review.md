@@ -76,3 +76,43 @@ No mutant of this spec's code survives.
 | 11 | Minor | The close-out evidence was missing at the reviewed commit. | Recorded since, in sections 3 and 4; CI follows the push. |
 
 The fixes were written test first, and `scripts/check --offline` passes after them.
+
+## 6. Code review, round 2
+
+**Reviewer:** OpenAI Codex, same setup, at commit `4255119`, asked to verify each round-1 fix and its test, look for defects the fixes introduce, and check the documents again. It ran `cargo test --locked` (433 tests) and `scripts/check --offline`, confirmed that the four new integration tests fail at `4255119^`, and that removing the size check fails its test. **Verdict:** REVISE, with 2 major and 5 minor findings.
+
+| # | Severity | Finding | Disposition |
+|---|---|---|---|
+| 1 | Major | The identity check followed a symbolic link, so a moved directory with a link at its old path passed; and it ran before `Same as:` was written, a write that can wait on a full pipe while the directory is replaced. | Fixed: the identity is read without following a link, and checked after `Same as:` is written, immediately before the command runs (`int_07_symbolic_link_at_the_old_path_is_refused`). The remaining window, between that check and the command's own operations, is as short as for any command; as ADR-005 rule 6 says for every filesystem guarantee, Vegapunk assumes no other process changes the project directory while a command runs, and does not anchor its operations to a descriptor. |
+| 2 | Major | Duplicating the descriptors in `main` for every command lost all diagnostics when no descriptor was left (`ulimit -n 4`), and a failed duplicate of standard input read as ended input. | Fixed: `cli::run` takes the function that opens the interview's streams, and only `init --interactive` calls it; every other command and every diagnostic keep the standard library's streams. A failed duplicate is `could not open standard input` or `standard error`, exit 3 (`int_06_diagnostics_survive_few_descriptors`, `int_06_failed_streams_are_runtime_errors`, `int_01_without_the_option_input_is_not_read`). |
+| 3 | Minor | A failed read of the identity, for example a parent without search permission, became "moved or replaced" and hid the real error. | Fixed: only a different identity is a move; a failed read is left to the command's own checks (`int_07_unreadable_identity_is_not_a_move`). |
+| 4 | Minor | A manifest of 64 KiB does not guarantee that the printed command fits the argument limit, which the environment shares. | Fixed in the wording: the size check guarantees that no printed command records a manifest Vegapunk refuses, not that it fits every environment. |
+| 5 | Minor | The 4,098-byte wording still read as a bound on input kept, `docs/cli.md` said the input after the last answer is never left, and plan D-05 still had the old retry transcript. | Fixed: "its line buffer never holds more than 4,098 bytes", "may consume part of what follows", and the piped retry transcript in D-05. |
+| 6 | Minor | The skill still equated an undecided layout with several projects, implied that excluding the directory a gap names always helps, and omitted the entry-limit gap. | Fixed: any undecided result goes to the detailed instructions, every kind of gap is named, and the skill says exclusion helps only for a subdirectory. |
+| 7 | Minor | The skill's test accepted a description YAML reads as a sequence (`[word]`) and a fenced command separated by a tab. | Fixed: the description must be a plain scalar that YAML reads as a sentence, and any fenced line whose first word is `vegapunk` is checked, so a tab fails the shell-syntax check; both probes now fail the test. |
+
+The fixes after round 2 were written test first where they change behavior; they have not been reviewed again by the reviewer.
+
+## 7. Acceptance criteria
+
+"Pass" means the named tests passed in `scripts/check --offline` on macOS arm64 at the close-out commit, and in CI on Linux x86_64 and macOS arm64 for [#5](https://github.com/VegapunkOS/vegapunk/pull/5) (run 47542592981 at `4255119`; the head after the round-2 fixes runs again).
+
+| AC | Evidence | Result |
+|---|---|---|
+| AC-001 | `int_01_full_interview` (the exact transcript, and the equivalent command in a second copy), `s004_doc_01_cli_doc_shows_the_transcript` | Pass |
+| AC-002 | `int_05_layout_settled_by_exclusions` | Pass |
+| AC-003 | `int_03_only_the_name`, `int_04_not_asked_when_nothing_needs_deciding` | Pass |
+| AC-004 | `int_06_invalid_answers` (three runs and `\r\n`), `int_03_name_answers`, `int_06_third_invalid_answer_stops` | Pass |
+| AC-005 | `int_06_ended_long_and_killed`, `int_06_reading_stops_when_the_line_cannot_fit`, `int_06_carriage_return_at_the_limit` | Pass |
+| AC-006 | `int_02_checks_before_questions`, `int_02_checks_come_before_questions` (no answer read) | Pass |
+| AC-007 | `sug_02_without_the_option` | Pass |
+| AC-008 | `sug_01_suggestions`, `sug_01_suggested_by_path_component` | Pass |
+| AC-009 | `int_08_hostile_directory_names` (the name that is not valid UTF-8 on Linux only), `int_04_excludable_directories` | Pass (the Linux part in CI) |
+| AC-010 | `int_04_incomplete_detection`, `int_04_no_excludable_directory_skips_the_question` | Pass |
+| AC-011 | `int_06_failed_question_write`, `int_06_unreadable_standard_input`, `int_06_failed_write_stops_before_reading` | Pass |
+| AC-012 | `int_07_tree_changes_during_the_interview`, `int_07_moved_directory_is_refused`, `int_07_symbolic_link_at_the_old_path_is_refused`, `int_07_failed_walk_after_exclusions_ends_as_the_command`, `int_07_size_is_checked_before_same_as` | Pass |
+| AC-013 | `agt_01_skill_front_matter_and_commands`, `sug_02_message_ends_with_interactive` | Pass |
+| AC-014 | `s004_doc_01_suggested_names_match_docs` and the audit in section 2 | Pass |
+| AC-015 | Section 3 | Pass |
+| AC-016 | Section 3 | Pass |
+| AC-017 | Sections 4 to 6; CI | Pass at `4255119`; the round-2 fixes rerun in CI |

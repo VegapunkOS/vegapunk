@@ -1,7 +1,7 @@
 //! Command-line interface: argument parsing and dispatch.
 
 use std::ffi::{OsStr, OsString};
-use std::io::{self, BufRead, Write};
+use std::io::{self, Write};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::PathBuf;
 
@@ -9,6 +9,7 @@ use clap::error::ErrorKind;
 use clap::{Arg, ArgAction, ArgMatches, Command};
 
 use crate::error::{Error, Status};
+use crate::files::Streams;
 use crate::interview::Interview;
 use crate::manifest::{Change, Layout};
 use crate::project::{self, InitOptions};
@@ -116,16 +117,16 @@ fn json() -> Arg {
 /// Runs one invocation of `vegapunk`.
 ///
 /// `args` includes the program name, as returned by [`std::env::args_os`].
-/// Requested output goes to `stdout`; diagnostics go to `stderr`. `stdin` is
-/// read only by `init --interactive` (ADR-007), whose questions go to
-/// `stderr`.
+/// Requested output goes to `stdout`; diagnostics go to `stderr`.
+/// `interview_streams` opens standard input and standard error for
+/// `init --interactive` only (ADR-007).
 /// `current_dir` is the result of reading the current directory; a failure
 /// matters only to a command that needs it, so `--help` still works in a
 /// deleted directory.
 pub fn run<I, T>(
     args: I,
     current_dir: io::Result<PathBuf>,
-    stdin: &mut dyn BufRead,
+    interview_streams: &mut dyn FnMut() -> Result<Streams, Error>,
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
 ) -> Status
@@ -133,7 +134,7 @@ where
     I: IntoIterator<Item = T>,
     T: Into<OsString> + Clone,
 {
-    match execute(args, current_dir, stdin, stdout, stderr) {
+    match execute(args, current_dir, interview_streams, stdout) {
         Ok(()) => Status::Success,
         Err(error) => {
             // If standard error cannot be written either, nothing else can
@@ -147,9 +148,8 @@ where
 fn execute<I, T>(
     args: I,
     current_dir: io::Result<PathBuf>,
-    stdin: &mut dyn BufRead,
+    interview_streams: &mut dyn FnMut() -> Result<Streams, Error>,
     stdout: &mut dyn Write,
-    stderr: &mut dyn Write,
 ) -> Result<(), Error>
 where
     I: IntoIterator<Item = T>,
@@ -166,7 +166,7 @@ where
             report::write(stdout, &error.render().to_string())
         }
         Err(error) => Err(Error::Usage(escaped_diagnostic(error, &args))),
-        Ok(matches) => dispatch(&matches, current_dir, stdin, stdout, stderr),
+        Ok(matches) => dispatch(&matches, current_dir, interview_streams, stdout),
     }
 }
 
@@ -210,9 +210,8 @@ fn escape_arg(arg: &OsStr) -> OsString {
 fn dispatch(
     matches: &ArgMatches,
     current_dir: io::Result<PathBuf>,
-    stdin: &mut dyn BufRead,
+    interview_streams: &mut dyn FnMut() -> Result<Streams, Error>,
     stdout: &mut dyn Write,
-    stderr: &mut dyn Write,
 ) -> Result<(), Error> {
     let root = || {
         current_dir.map_err(|source| Error::Io {
@@ -238,9 +237,12 @@ fn dispatch(
                 interactive: arguments.get_flag("interactive"),
             };
             if options.interactive {
-                // Standard input is read only on request (004-INT-01).
-                let mut questions = Interview::new(stdin, stderr);
-                project::init_interactive(&root()?, &options, stdout, &mut questions)
+                // Standard input is opened and read only on request
+                // (004-INT-01).
+                let root = root()?;
+                let (mut input, mut output) = interview_streams()?;
+                let mut questions = Interview::new(&mut *input, &mut *output);
+                project::init_interactive(&root, &options, stdout, &mut questions)
             } else {
                 project::init(&root()?, &options, stdout)
             }
@@ -323,13 +325,23 @@ mod tests {
         }
     }
 
+    /// For invocations that never open the interview's streams.
+    fn no_streams() -> Result<Streams, Error> {
+        Ok((Box::new(&b""[..]), Box::new(Vec::new())))
+    }
+
+    #[allow(clippy::disallowed_methods)]
+    fn fs_project(root: &std::path::Path) {
+        std::fs::write(root.join("Cargo.toml"), "[package]\n").unwrap();
+    }
+
     fn invoke(args: &[&str]) -> (Status, String, String) {
         let (mut out, mut err) = (Vec::new(), Vec::new());
         let argv = std::iter::once("vegapunk").chain(args.iter().copied());
         let status = run(
             argv,
             Ok(PathBuf::from(".")),
-            &mut &b""[..],
+            &mut no_streams,
             &mut out,
             &mut err,
         );
@@ -405,8 +417,15 @@ mod tests {
         // reads as one string.
         assert_eq!(front.len(), 2, "{front:?}");
         assert!(front.iter().any(|line| line.starts_with("description: ")));
+        // A plain YAML scalar that YAML reads as a string, not a flow
+        // collection, an alias, a number, or a boolean.
         assert!(!description.contains(": ") && !description.contains(" #"));
-        assert!(!description.starts_with(['"', '\'', '&', '*', '!', '|', '>', '%', '@', '`']));
+        assert!(!description.starts_with([
+            '"', '\'', '&', '*', '!', '|', '>', '%', '@', '`', '[', ']', '{', '}', ',', '#', '-',
+            '?', ':'
+        ]));
+        assert!(description.chars().any(char::is_alphabetic));
+        assert!(description.contains(' '), "a sentence, not a YAML keyword");
 
         let mut fenced = false;
         let mut commands = Vec::new();
@@ -416,7 +435,7 @@ mod tests {
             } else if fenced {
                 // A console prompt does not hide an example from the test.
                 let line = line.strip_prefix("$ ").unwrap_or(line);
-                if line == "vegapunk" || line.starts_with("vegapunk ") {
+                if line.split_whitespace().next() == Some("vegapunk") {
                     commands.push(line);
                 }
             }
@@ -469,39 +488,48 @@ mod tests {
 
     #[test]
     fn int_01_without_the_option_input_is_not_read() {
-        /// Records whether it was read.
-        struct Untouched(bool);
-        impl io::Read for Untouched {
-            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
-                self.0 = true;
-                Ok(0)
-            }
-        }
         let dir = tempfile::tempdir().unwrap();
-        let mut untouched = Untouched(false);
+        let mut opened = false;
+        let mut streams = || -> Result<Streams, Error> {
+            opened = true;
+            Ok((Box::new(&b""[..]), Box::new(Vec::new())))
+        };
         let (mut out, mut err) = (Vec::new(), Vec::new());
         let status = run(
             ["vegapunk", "init", "--name", "x"],
             Ok(dir.path().to_path_buf()),
-            &mut io::BufReader::new(&mut untouched),
+            &mut streams,
             &mut out,
             &mut err,
         );
         assert_eq!(status, Status::Success);
-        assert!(
-            !untouched.0,
-            "init read standard input without --interactive"
-        );
-        let mut untouched = Untouched(false);
+        assert!(!opened, "init opened standard input without --interactive");
+    }
+
+    #[test]
+    fn int_06_failed_streams_are_runtime_errors() {
+        let dir = tempfile::tempdir().unwrap();
+        fs_project(dir.path());
+        let mut streams = || -> Result<Streams, Error> {
+            Err(Error::Io {
+                action: "open",
+                path: "standard input".to_owned(),
+                source: io::Error::other("too many open files"),
+            })
+        };
+        let (mut out, mut err) = (Vec::new(), Vec::new());
         let status = run(
-            ["vegapunk", "init", "--interactive", "--name", "y"],
-            Ok(dir.path().join("missing")),
-            &mut io::BufReader::new(&mut untouched),
+            ["vegapunk", "init", "--interactive"],
+            Ok(dir.path().to_path_buf()),
+            &mut streams,
             &mut out,
             &mut err,
         );
         assert_eq!(status, Status::Runtime);
-        assert!(!untouched.0, "init read standard input before its checks");
+        assert_eq!(
+            String::from_utf8(err).unwrap(),
+            "error: could not open standard input: too many open files\n"
+        );
     }
 
     #[test]
@@ -526,7 +554,7 @@ mod tests {
         let status = run(
             ["vegapunk", "--help"],
             Ok(PathBuf::from(".")),
-            &mut &b""[..],
+            &mut no_streams,
             &mut Failing(io::ErrorKind::StorageFull),
             &mut err,
         );
@@ -544,7 +572,7 @@ mod tests {
         let status = run(
             ["vegapunk", "--version"],
             Ok(PathBuf::from(".")),
-            &mut &b""[..],
+            &mut no_streams,
             &mut FailsOnFlush,
             &mut err,
         );
@@ -559,7 +587,7 @@ mod tests {
         let status = run(
             ["vegapunk", "project"],
             gone(),
-            &mut &b""[..],
+            &mut no_streams,
             &mut out,
             &mut err,
         );
@@ -574,7 +602,7 @@ mod tests {
         let status = run(
             ["vegapunk", "--help"],
             gone(),
-            &mut &b""[..],
+            &mut no_streams,
             &mut out,
             &mut err,
         );
@@ -588,7 +616,7 @@ mod tests {
         let status = run(
             ["vegapunk", "--help"],
             Ok(PathBuf::from(".")),
-            &mut &b""[..],
+            &mut no_streams,
             &mut Failing(io::ErrorKind::BrokenPipe),
             &mut err,
         );
@@ -602,7 +630,7 @@ mod tests {
         let status = run(
             ["vegapunk", "--frobnicate"],
             Ok(PathBuf::from(".")),
-            &mut &b""[..],
+            &mut no_streams,
             &mut out,
             &mut Failing(io::ErrorKind::BrokenPipe),
         );

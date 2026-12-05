@@ -132,14 +132,15 @@ pub struct Identity {
     inode: u64,
 }
 
-/// The identity of the directory at `root`, so that a later step can tell
-/// whether it was moved or replaced (004-INT-07).
+/// The identity of the entry at `root`, without following a symbolic link,
+/// so that a later step can tell whether the directory was moved or replaced
+/// (004-INT-07).
 ///
 /// # Errors
 ///
 /// [`Error::Io`] if it cannot be read.
 pub fn identity(root: &Path) -> Result<Identity, Error> {
-    fs::metadata(root)
+    fs::symlink_metadata(root)
         .map(|metadata| Identity {
             device: metadata.dev(),
             inode: metadata.ino(),
@@ -151,43 +152,38 @@ pub fn identity(root: &Path) -> Result<Identity, Error> {
         })
 }
 
-/// Standard input, through a duplicate of its descriptor. The standard
-/// library reads a descriptor that is not open for reading as ended input;
-/// this reports the failure (004-INT-06). A closed standard input is ended
-/// input.
-#[must_use]
-pub fn standard_input() -> Box<dyn std::io::BufRead> {
+/// The streams of an interview: answers in, questions out.
+pub type Streams = (Box<dyn std::io::BufRead>, Box<dyn Write>);
+
+/// Standard input and standard error for an interview, through duplicates
+/// of their descriptors (004-INT-06, ADR-007 rule 2). The standard library
+/// reads a descriptor that is not open for reading as ended input, and
+/// discards writes to one that is not open for writing; these report both.
+/// Opened only when an interview needs them, so that other commands keep
+/// their diagnostics even when no descriptor is left to duplicate.
+///
+/// # Errors
+///
+/// [`Error::Io`] when a descriptor cannot be duplicated.
+pub fn interview_streams() -> Result<Streams, Error> {
     use std::os::fd::AsFd;
-    match std::io::stdin().as_fd().try_clone_to_owned() {
-        Ok(descriptor) => Box::new(std::io::BufReader::new(fs::File::from(descriptor))),
-        Err(_) => Box::new(std::io::empty()),
-    }
-}
-
-/// Standard error, through a duplicate of its descriptor. The standard
-/// library discards writes to a descriptor that is closed or not open for
-/// writing; this reports them, so that no question goes unseen (004-INT-06,
-/// ADR-007 rule 2).
-#[must_use]
-pub fn standard_error() -> Box<dyn Write> {
-    use std::os::fd::AsFd;
-    match std::io::stderr().as_fd().try_clone_to_owned() {
-        Ok(descriptor) => Box::new(fs::File::from(descriptor)),
-        Err(error) => Box::new(Closed(error.kind())),
-    }
-}
-
-/// A stream that was closed when Vegapunk started: every write fails.
-struct Closed(std::io::ErrorKind);
-
-impl Write for Closed {
-    fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
-        Err(self.0.into())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Err(self.0.into())
-    }
+    let open = |path: &str, source| Error::Io {
+        action: "open",
+        path: path.to_owned(),
+        source,
+    };
+    let input = std::io::stdin()
+        .as_fd()
+        .try_clone_to_owned()
+        .map_err(|source| open("standard input", source))?;
+    let output = std::io::stderr()
+        .as_fd()
+        .try_clone_to_owned()
+        .map_err(|source| open("standard error", source))?;
+    Ok((
+        Box::new(std::io::BufReader::new(fs::File::from(input))),
+        Box::new(fs::File::from(output)),
+    ))
 }
 
 /// What `init` created, so that it can be removed if a later step fails.

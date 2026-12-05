@@ -141,16 +141,16 @@ AI-001, AI-002, and AI-005 can run in parallel.
 
 ### Task 7 · AI-007 · Close-out
 
-- **Status:** Not started.
+- **Status:** Done. Dogfooding, the agent evaluation, traceability (12 of 12), mutation testing, coverage, both code-review rounds, and the acceptance table are recorded (review sections 3 to 7). The branch is pushed as draft pull request [#5](https://github.com/VegapunkOS/vegapunk/pull/5), stacked on #4; ratifying ADR-007 is the maintainer's, by merging.
 - **Depends on:** AI-006
 - **Size:** M
 - **Covers:** AC-015, AC-016, AC-017
 - **Deliverables:** `review.md`.
 
-- [ ] The agent evaluation (AC-015) and dogfooding (AC-016).
-- [ ] Traceability: every requirement ID has a test named after it.
-- [ ] Mutation testing restricted to this spec's lines, and coverage.
-- [ ] Up to two Codex review rounds on the code; each finding fixed test first or accepted with a reason.
-- [ ] Push, the pull request, and CI.
+- [x] The agent evaluation (AC-015) and dogfooding (AC-016).
+- [x] Traceability: every requirement ID has a test named after it.
+- [x] Mutation testing restricted to this spec's lines, and coverage.
+- [x] Up to two Codex review rounds on the code; each finding fixed test first or accepted with a reason.
+- [x] Push, the pull request, and CI.
 
 **Done when:** every acceptance criterion has its evidence in review.md.
