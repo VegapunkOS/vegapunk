@@ -17,6 +17,7 @@ use std::path::{Path, PathBuf};
 
 use crate::detect::{Gap, GapKind, HeadFile, Listing, RelPath, RootFile, is_marker};
 use crate::discover::{self, Entry};
+use crate::doctor::Temporary;
 use crate::error::Error;
 use crate::manifest::{MAX_BYTES, PATH};
 
@@ -125,18 +126,24 @@ pub fn ensure_absent(root: &Path) -> Result<(), Error> {
     }
 }
 
-/// Whether anything is at `.vegapunk/project.toml.tmp`, left by an
-/// interrupted `vegapunk config` (005-CHK-02). Nothing is opened or
-/// followed, so a FIFO or a symbolic link there is only seen.
-///
-/// # Errors
-///
-/// The cause, when the path cannot be checked.
-pub fn temporary_exists(root: &Path) -> std::io::Result<bool> {
+/// What is at `.vegapunk/project.toml.tmp`, left by an interrupted
+/// `vegapunk config` (005-CHK-02). Nothing is opened or followed: the path
+/// is looked at only inside a `.vegapunk` that is a directory, never through
+/// a symbolic link (001-FS-01).
+#[must_use]
+pub fn temporary(root: &Path) -> Temporary {
+    match fs::symlink_metadata(root.join(DIRECTORY)) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Temporary::Absent,
+        Err(error) => return Temporary::Unchecked(error.to_string()),
+        Ok(metadata) if !metadata.file_type().is_dir() => {
+            return Temporary::Unchecked(format!("{DIRECTORY} is not a directory"));
+        }
+        Ok(_) => {}
+    }
     match fs::symlink_metadata(root.join(TEMPORARY)) {
-        Ok(_) => Ok(true),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(error),
+        Ok(_) => Temporary::Present,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Temporary::Absent,
+        Err(error) => Temporary::Unchecked(error.to_string()),
     }
 }
 
@@ -1054,18 +1061,23 @@ mod tests {
                 "node_modules/x/y",
                 ".vscode/settings.json",
                 ".github/workflows/ci.yml",
+                ".jj/repo",
             ],
         );
         let exclude = excluded(&[
             ".github",
+            ".jj",
             ".vscode",
             "Cargo.toml",
             "missing",
+            "node_modules",
             "node_modules/x",
             "tests/fixtures",
         ]);
         let listing = walk(dir.path(), &LARGE, &exclude).unwrap();
-        assert_eq!(met(&listing), [".github", "tests/fixtures"]);
+        // `.github` is entered, `.jj` is evidence, `tests/fixtures` is
+        // entered; the rest would never have been entered.
+        assert_eq!(met(&listing), [".github", ".jj", "tests/fixtures"]);
         // Nothing else changes.
         let mut plain = walk(dir.path(), &LARGE, &exclude).unwrap();
         plain.excluded.clear();
@@ -1083,24 +1095,47 @@ mod tests {
     }
 
     #[test]
-    fn chk_02_temporary_exists() {
+    fn chk_02_temporary() {
         let dir = tempfile::tempdir().unwrap();
-        assert!(!temporary_exists(dir.path()).unwrap());
+        assert_eq!(temporary(dir.path()), Temporary::Absent);
         fs::create_dir(dir.path().join(".vegapunk")).unwrap();
-        assert!(!temporary_exists(dir.path()).unwrap());
-        let temporary = dir.path().join(TEMPORARY);
-        fs::write(&temporary, "").unwrap();
-        assert!(temporary_exists(dir.path()).unwrap());
-        fs::remove_file(&temporary).unwrap();
-        fs::create_dir(&temporary).unwrap();
-        assert!(temporary_exists(dir.path()).unwrap());
-        fs::remove_dir(&temporary).unwrap();
-        std::os::unix::fs::symlink("nowhere", &temporary).unwrap();
-        assert!(temporary_exists(dir.path()).unwrap());
-        fs::remove_file(&temporary).unwrap();
-        mkfifo(&temporary);
+        assert_eq!(temporary(dir.path()), Temporary::Absent);
+        let path = dir.path().join(TEMPORARY);
+        fs::write(&path, "").unwrap();
+        assert_eq!(temporary(dir.path()), Temporary::Present);
+        fs::remove_file(&path).unwrap();
+        fs::create_dir(&path).unwrap();
+        assert_eq!(temporary(dir.path()), Temporary::Present);
+        fs::remove_dir(&path).unwrap();
+        std::os::unix::fs::symlink("nowhere", &path).unwrap();
+        assert_eq!(temporary(dir.path()), Temporary::Present);
+        fs::remove_file(&path).unwrap();
+        mkfifo(&path);
         let root = dir.path().to_path_buf();
-        assert!(within_five_seconds(move || temporary_exists(&root).unwrap()));
+        assert_eq!(
+            within_five_seconds(move || temporary(&root)),
+            Temporary::Present
+        );
+    }
+
+    #[test]
+    fn chk_02_temporary_never_follows_vegapunk() {
+        let dir = tempfile::tempdir().unwrap();
+        let elsewhere = dir.path().join("elsewhere");
+        make(&elsewhere, &["project.toml.tmp"]);
+        let project = dir.path().join("project");
+        fs::create_dir(&project).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, project.join(".vegapunk")).unwrap();
+        assert_eq!(
+            temporary(&project),
+            Temporary::Unchecked(".vegapunk is not a directory".to_owned())
+        );
+        fs::remove_file(project.join(".vegapunk")).unwrap();
+        fs::write(project.join(".vegapunk"), "").unwrap();
+        assert_eq!(
+            temporary(&project),
+            Temporary::Unchecked(".vegapunk is not a directory".to_owned())
+        );
     }
 
     #[test]

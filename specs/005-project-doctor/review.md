@@ -1,0 +1,26 @@
+# Spec 005 — Review
+
+This file records the reviews of Spec 005 and, at close-out, the evidence for each acceptance criterion.
+
+## 1. Review of the spec and plan before implementation
+
+**Reviewer:** OpenAI Codex (`codex exec`, read-only sandbox), on a clone at commit `0a9b90e`, asked for ambiguities, contradictions with Specs 001 to 004 and ADR-003 and ADR-006, the quality of the judgments and of the exit code in CI, safety, determinism and testability, and scope against goals 007 and 008. **Verdict:** REVISE, with 1 blocker, 7 major, and 6 minor findings. The reviewer found sound that the recorded layout stays authoritative, that discovery gaps keep out of the layout rule, that the reads stay bounded, and that the checks are computed without I/O.
+
+| # | Severity | Finding | Disposition |
+|---|---|---|---|
+| 1 | Blocker | The probe of `.vegapunk/project.toml.tmp` would follow a `.vegapunk` that is a symbolic link, even after `read_manifest` refused it, and look outside the project. | Fixed: `files::temporary` looks at the path only inside a `.vegapunk` that is a directory, never through a link; otherwise `temporary` is unknown (005-DR-01, 005-CHK-02, AC-004; `chk_02_temporary_never_follows_vegapunk`, red first). |
+| 2 | Major | A closed output pipe must give exit 0 (ADR-003), but a doctor run with a problem would exit 1 after its output was cut off. | Fixed: the report's write says whether the reader closed standard output, and that outcome wins over the checks (005-DR-03, AC-012, plan D-03). |
+| 3 | Major | Turning every manifest error into a problem would give exit 1 for operational failures, such as running out of descriptors, which ADR-003 assigns to exit 3. | Fixed: only a missing, interrupted, or broken manifest becomes a check; a failed read stays a runtime error (005-DR-02, AC-011, plan D-03). |
+| 4 | Major | "Effective when the walk met it" would count `.vscode` and a root `node_modules` as effective, against 002-DET-02, and miss a directory marker such as `.jj`. | Fixed while writing PD-001's test, before this review's verdict was read: an exclusion is recorded only where the walk would have entered the directory or taken it as evidence (005-DET-01, AC-008, `s005_det_01_met_exclusions` with `.jj` and a root `node_modules`). |
+| 5 | Major | The temporary file's advice said "remove it" from presence alone, against 002-CMD-05, and the plan's unknown state was missing from the spec. | Fixed: the advice says what the entry blocks and to remove it only if an earlier Vegapunk command was interrupted and none is running; `unknown` is specified (005-CHK-02). |
+| 6 | Major | The layout advice offered `vegapunk init --layout` for every invalid manifest, which `init` refuses when `.vegapunk` exists, and `vegapunk config` for a non-canonical one, which `config` refuses. | Fixed: typed manifest states (missing, interrupted, broken) select the advice, and a non-canonical manifest gets the edit by hand (005-CHK-01, 005-CHK-03, AC-003). |
+| 7 | Major | "Problem stops Vegapunk from working" did not say what exit 0 certifies; a stale temporary file, which blocks `config`, was only a warning. | Fixed: exit 0 certifies a valid manifest, a decided layout, and nothing left by an interrupted command; only those three checks can be problems, and the temporary file is one of them (section 2, definitions, 005-CHK-02). |
+| 8 | Minor | The blanket "unknown when incomplete" rule suppressed judgments a gap cannot affect, such as a root license. | Fixed: 005-CHK-06 says where each check looks and which gaps can hide it; AC-007 names its gap and the expected statuses. |
+| 9 | Minor | Git with an unknown head beside Jujutsu was unspecified, and the head advice implied malformed content when it may be missing or unreadable. | Fixed: a warning that still lists every finding, with advice saying the head could not be verified (005-CHK-05, AC-009). |
+| 10 | Major | Calling CI, a license, and local version control things "every project needs" turns discovery's limits into judgments, and "on every change" is a policy the marker cannot verify. | Fixed: the repository checks are observations whose messages say where discovery looked and whose advice says when absence is expected; whether a project needs them waits for goal 007; the CI advice no longer states a policy (section 2, 005-CHK-05). |
+| 11 | Minor | `project` was ambiguous in JSON, and raw versus escaped text was unclear. | Fixed: `project` is `{ "name": … }`, with an example; messages hold original text, escaped at the report boundary, and AC-010 checks the decoded values (005-RPT-02, 005-RPT-03). |
+| 12 | Minor | Shortened evidence in the message would hide paths from JSON consumers. | Fixed: each check has an `evidence` array with every path; only the text message shortens (005-RPT-01, 005-RPT-02, AC-010). |
+| 13 | Minor | Permission-based scenarios cannot deny access to a privileged runner. | Fixed: tests check first that permissions apply and skip the case under root, as in earlier specs (section 6). |
+| 14 | Minor | PD-004 changes the README's help transcript and the exit-code tests, which were listed in PD-006. | Fixed in the tasks: PD-004 updates them. |
+
+The revised spec and plan were not reviewed again before implementation; the code-review rounds cover them.

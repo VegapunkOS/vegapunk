@@ -21,7 +21,7 @@ Instructions for coding agents working on Vegapunk. This file is an entry point.
 | `src/lib.rs` | Library root: declares the modules |
 | `src/cli.rs` | Argument parsing and dispatch |
 | `src/project.rs` | What `vegapunk init`, `vegapunk project`, and `vegapunk config` do |
-| `src/manifest.rs`, `src/detect.rs`, `src/discover.rs` | The manifest, the detection rules, and repository discovery. No I/O. |
+| `src/manifest.rs`, `src/detect.rs`, `src/discover.rs`, `src/doctor.rs` | The manifest, the detection rules, repository discovery, and the doctor's checks. No I/O. |
 | `src/files.rs` | The only module that touches the filesystem. `clippy.toml` bans the standard library's file functions elsewhere, and a test keeps processes and networking out of this module. |
 | `src/interview.rs` | The questions and bounded answers of `vegapunk init --interactive` ([ADR-007](docs/adr/007-questions-only-when-asked.md)). Reads and writes only the streams it is given. |
 | `src/report.rs`, `src/text.rs` | The text and JSON reports, and escaping of untrusted text |

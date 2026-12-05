@@ -6,6 +6,7 @@
 pub mod cli;
 pub mod detect;
 pub mod discover;
+pub mod doctor;
 pub mod error;
 pub mod files;
 pub mod interview;
