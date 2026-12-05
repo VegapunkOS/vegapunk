@@ -42,7 +42,7 @@ Changing any of these rules needs a new ADR.
 ### What gets easier
 
 - The repository boundary stays auditable: one list of markers and one list of files whose content is read.
-- No secret can reach a report through discovery, because the files that can hold them are never read, and the one value shown must be a valid branch name.
+- Discovery never reads the files that hold credentials, such as Git's configuration, and the only value it shows from a file is a valid branch name. A branch name is still text the repository chose: the rule bounds its form, not its meaning.
 - Discovery works on any machine, with or without Git installed, and gives the same result on the same tree.
 
 ### What gets harder

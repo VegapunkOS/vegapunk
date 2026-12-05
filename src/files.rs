@@ -415,10 +415,16 @@ pub fn walk(root: &Path, limits: &Limits, exclude: &[String]) -> Result<Listing,
     let mut listing = Listing::default();
     let mut remaining = limits.entries;
     let mut pending = vec![RelPath::root()];
+    // Set when the walk's budget runs out: from then on, only the listed
+    // hidden directories already found are listed, with their own budget.
+    let mut stopped = false;
     while let Some(directory) = pending.pop() {
         // A listed hidden directory has a budget of its own, and the walk
         // goes on past it (003-DIS-05, 003-DET-01).
         let hidden = directory.has_hidden_component();
+        if stopped && !hidden {
+            continue;
+        }
         let budget = if hidden {
             limits.hidden_entries
         } else {
@@ -431,10 +437,8 @@ pub fn walk(root: &Path, limits: &Limits, exclude: &[String]) -> Result<Listing,
                     kind: GapKind::EntryLimit,
                     path: directory,
                 });
-                if hidden {
-                    continue;
-                }
-                break;
+                stopped |= !hidden;
+                continue;
             }
             Listed::Failed(source, _) if directory.is_root() => {
                 return Err(Error::Io {
@@ -1630,6 +1634,37 @@ mod tests {
     }
 
     #[test]
+    fn dis_05_hidden_directories_are_listed_after_the_walk_stops() {
+        // `!early` sorts before `.git` and uses up the walk's budget; the
+        // listed hidden directories have their own and are still listed.
+        let dir = tempfile::tempdir().unwrap();
+        make(
+            dir.path(),
+            &[
+                "!early/a",
+                "!early/b",
+                "!early/c",
+                "Cargo.toml",
+                ".git/HEAD",
+                ".github/workflows/ci.yml",
+            ],
+        );
+        fs::write(dir.path().join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
+        let limits = Limits {
+            entries: 5,
+            ..LARGE
+        };
+        let listing = walk(dir.path(), &limits, &[]).unwrap();
+        assert_eq!(listing.gaps, [gap(GapKind::EntryLimit, "!early")]);
+        assert_eq!(markers(&listing), ["Cargo.toml"]);
+        assert_eq!(
+            listing.head,
+            HeadFile::Read(b"ref: refs/heads/main\n".to_vec())
+        );
+        assert_eq!(discovered(&listing), [".git/", ".github/workflows/ci.yml"]);
+    }
+
+    #[test]
     fn dis_05_excluded_hidden_directory_is_not_entered() {
         let dir = tempfile::tempdir().unwrap();
         make(
@@ -1711,6 +1746,17 @@ mod tests {
         );
     }
 
+    /// Runs `work` on another thread and fails if it takes longer than five
+    /// seconds, so that a special file opened by mistake fails the test
+    /// instead of hanging it.
+    fn within_five_seconds<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || sender.send(work()));
+        receiver
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("the walk ended within five seconds")
+    }
+
     /// The head the walk reads from a `.git` set up by `prepare`.
     fn head_of(prepare: impl FnOnce(&Path)) -> HeadFile {
         let dir = tempfile::tempdir().unwrap();
@@ -1733,7 +1779,7 @@ mod tests {
             "case"
         );
         assert_eq!(
-            head_of(|git| mkfifo(&git.join("HEAD"))),
+            within_five_seconds(|| head_of(|git| mkfifo(&git.join("HEAD")))),
             HeadFile::NotRead,
             "a FIFO is never opened"
         );
@@ -2134,6 +2180,20 @@ mod tests {
             make(b.path(), &second);
             let (listing_a, listing_b) = (walk(a.path(), &LARGE, &[]).unwrap(), walk(b.path(), &LARGE, &[]).unwrap());
             prop_assert_eq!(analyze(&listing_a), analyze(&listing_b));
+            // The findings and both reports too (003-DIS-06, AC-009).
+            let reports = |listing: &Listing| {
+                let detection = analyze(listing);
+                let findings = discover::findings(listing);
+                let report = crate::report::Report {
+                    name: "acme",
+                    layout: crate::report::layout_view(None, &detection),
+                    detection: &detection,
+                    exclude: &[],
+                    findings: &findings,
+                };
+                (findings.clone(), crate::report::text(&report), crate::report::json(&report))
+            };
+            prop_assert_eq!(reports(&listing_a), reports(&listing_b));
             prop_assert_eq!(listing_a, listing_b);
         }
     }

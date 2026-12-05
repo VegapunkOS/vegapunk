@@ -10,11 +10,18 @@
 /// or a bidirectional formatting character (U+061C, U+200E, U+200F, U+202A
 /// to U+202E, U+2066 to U+2069).
 pub(crate) fn needs_escape(character: char) -> bool {
-    character.is_control()
-        || matches!(
-            character,
-            '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
-        )
+    character.is_control() || is_bidirectional(character)
+}
+
+/// True for a Unicode bidirectional formatting character, which can reorder
+/// the text around it: U+061C, U+200E, U+200F, U+202A to U+202E, and U+2066
+/// to U+2069 (003-REP-03).
+#[must_use]
+pub const fn is_bidirectional(character: char) -> bool {
+    matches!(
+        character,
+        '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+    )
 }
 
 /// Replaces every control character, newline and tab included, and every

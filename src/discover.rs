@@ -474,6 +474,7 @@ fn valid_branch(name: &str) -> bool {
     let forbidden = |character: char| character.is_control() || " ~^:?*[\\".contains(character);
     (1..=255).contains(&name.len())
         && name != "@"
+        && name != "HEAD"
         && !name.chars().any(forbidden)
         && !name.contains("..")
         && !name.contains("@{")
@@ -796,6 +797,7 @@ mod tests {
         for invalid in [
             "",
             "@",
+            "HEAD",
             "a..b",
             "a@{b",
             "a b",

@@ -11,6 +11,7 @@
 
 use std::ffi::OsStr;
 use std::fs;
+use std::io::Read;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
@@ -32,6 +33,7 @@ fn vegapunk_in(dir: &Path) -> Command {
 
 /// Runs the binary in `dir` and kills it if it has not ended within five
 /// seconds, so that a special file it should never open cannot hang a test.
+/// Both outputs are read while it runs, so a large report cannot fill a pipe.
 fn run_in(dir: &Path, args: &[&str]) -> Output {
     let mut child = vegapunk_in(dir)
         .args(args)
@@ -39,6 +41,14 @@ fn run_in(dir: &Path, args: &[&str]) -> Output {
         .stderr(Stdio::piped())
         .spawn()
         .expect("the binary should start");
+    let drain = |mut pipe: Box<dyn Read + Send>| {
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            pipe.read_to_end(&mut bytes).map(|_| bytes)
+        })
+    };
+    let stdout = drain(Box::new(child.stdout.take().expect("a stdout pipe")));
+    let stderr = drain(Box::new(child.stderr.take().expect("a stderr pipe")));
     let start = Instant::now();
     let limit = Duration::from_secs(5);
     let timed_out = loop {
@@ -51,8 +61,19 @@ fn run_in(dir: &Path, args: &[&str]) -> Output {
         }
         std::thread::sleep(Duration::from_millis(20));
     };
+    let status = child.wait().expect("reaped");
     assert!(!timed_out, "vegapunk {args:?} did not end within {limit:?}");
-    child.wait_with_output().expect("output")
+    let collect = |reader: std::thread::JoinHandle<std::io::Result<Vec<u8>>>| {
+        reader
+            .join()
+            .expect("a reader thread")
+            .expect("readable output")
+    };
+    Output {
+        status,
+        stdout: collect(stdout),
+        stderr: collect(stderr),
+    }
 }
 
 /// A copy of the JSON value at `pointer`, or null.
@@ -828,4 +849,40 @@ fn dis_02_nothing_runs() {
     for place in [".", ".git/hooks", ".husky"] {
         assert!(!dir.join(place).join("executed").exists(), "{place}");
     }
+}
+
+#[test]
+fn rep_03_bidirectional_names_are_refused() {
+    // 003-REP-03: a name or a path with a bidirectional formatting character
+    // never enters a manifest, a suggested command, or an edit by hand.
+    let usage_error = |output: &Output| {
+        assert_eq!(output.status.code(), Some(2), "{}", text(&output.stderr));
+        let stderr = text(&output.stderr);
+        assert!(!stderr.contains('\u{202e}'), "{stderr:?}");
+        assert!(
+            stderr.contains("bidirectional formatting character"),
+            "{stderr}"
+        );
+    };
+    let (_parent, dir) = acme();
+    tree(
+        &dir,
+        &[
+            ("Cargo.toml", "[package]\n"),
+            ("tests/fixtures/app/package.json", "{}"),
+        ],
+    );
+    usage_error(&run_in(&dir, &["init", "--name", "a\u{202e}b"]));
+    usage_error(&run_in(&dir, &["init", "--exclude", "tests\u{202e}"]));
+    assert!(!dir.join(".vegapunk").exists());
+    with_manifest(&dir, &[]);
+    usage_error(&run_in(
+        &dir,
+        &["config", "add", "exclude", "tests\u{202e}"],
+    ));
+    // A directory name with one cannot be the default project name.
+    let parent = tempfile::tempdir().unwrap();
+    let named = parent.path().join("a\u{202e}b");
+    fs::create_dir(&named).unwrap();
+    usage_error(&run_in(&named, &["init"]));
 }

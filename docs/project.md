@@ -41,7 +41,7 @@ exclude = ["examples", "tests/fixtures"]
 | Key | Required | Value |
 |---|---|---|
 | `schema` | Yes | The integer `0`. See [compatibility](#compatibility). |
-| `project.name` | Yes | The project name: 1 to 100 characters, no control characters, no leading or trailing whitespace. |
+| `project.name` | Yes | The project name: 1 to 100 characters, no control characters or Unicode bidirectional formatting characters, no leading or trailing whitespace. |
 | `project.layout` | No | `"single"` (one project) or `"monorepo"` (several projects in one repository). Present only when someone decided it. |
 | `detection.exclude` | No | The [excluded directories](#excluded-directories): an array of strings, each listed once. |
 
@@ -181,7 +181,7 @@ An excluded directory is a path relative to the project directory:
 
 - 1 to 255 characters, with components separated by `/`;
 - no leading or trailing `/`, no empty component (`a//b`), and no `.` or `..` component;
-- no control characters.
+- no control characters, and no Unicode bidirectional formatting characters (U+061C, U+200E, U+200F, U+202A to U+202E, U+2066 to U+2069), which could make the manifest read differently from what it says.
 
 A manifest that breaks these rules, or lists a path twice, is invalid, and the message gives the position of the path.
 
@@ -201,7 +201,7 @@ A limit never fails a command. Detection is **incomplete**, and the report names
 - the root `Cargo.toml` or `package.json` could not be read, is larger than 1 MiB, or could not be parsed. It still counts as a project marker;
 - a listed hidden directory could not be listed completely or has more than 1,000 entries. This is a [discovery gap](#discovery-gaps): it can hide findings but no project marker, so the layout ignores it.
 
-A directory that reaches the limit or cannot be listed completely contributes nothing, and the walk stops at the limit, so the result does not depend on the order in which the operating system lists entries. If the project directory itself cannot be listed, the command fails instead.
+A directory that reaches the limit or cannot be listed completely contributes nothing, and the walk stops at its 100,000-entry limit, so the result does not depend on the order in which the operating system lists entries. The listed hidden directories it has already found are still listed, with their own limit; one that passes its limit is a discovery gap, and the walk goes on. If the project directory itself cannot be listed, the command fails instead.
 
 ### Names
 
@@ -330,13 +330,13 @@ These are configuration files of test tools. A project can have tests without an
 
 ### The head
 
-When `.git` is a directory, Vegapunk reads `.git/HEAD`, if the listing shows it as a regular file, checking on the open file that it is still one, with no other hard link, and reading at most **1 KiB**. The head is:
+When `.git` is a directory, Vegapunk reads `.git/HEAD`, if the listing shows it as a regular file, checking on the open file that it is still one, with no other hard link, and reading at most **1 KiB**, plus one byte to tell a larger file. The head is:
 
 - **a branch**, when the file holds exactly `ref: refs/heads/` and a valid branch name, with an optional final newline;
 - **detached**, when it holds exactly 40 or 64 lowercase hexadecimal digits, with an optional final newline;
 - **unknown** otherwise, including a `HEAD` that is missing, of another type, hard-linked, unreadable, or larger than 1 KiB.
 
-A valid branch name is 1 to 255 bytes of UTF-8 that follow Git's rules for reference names: no control character, space, `~`, `^`, `:`, `?`, `*`, `[`, or `\`; no `..` and no `@{`; it does not start with `-`, is not `@`, does not end with `.`, and has no empty component and no component that starts with `.` or ends with `.lock`. Vegapunk shows a branch only when its name is valid, and never shows anything else from `HEAD`, so a hostile repository cannot put arbitrary text into a report through it.
+A valid branch name is 1 to 255 bytes of UTF-8 that follow Git's rules for reference names: no control character, space, `~`, `^`, `:`, `?`, `*`, `[`, or `\`; no `..` and no `@{`; it does not start with `-`, is not `@` or `HEAD`, does not end with `.`, and has no empty component and no component that starts with `.` or ends with `.lock`. Vegapunk shows a branch only when its name is valid, and never shows anything else from `HEAD`, so a hostile repository cannot put arbitrary text into a report through it. A valid name is still text the repository chose, shown as it is.
 
 A `.git` regular file, as Git writes for a linked worktree or a submodule, is reported as Git without being read: Vegapunk does not claim what it points to.
 

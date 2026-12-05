@@ -78,3 +78,40 @@ Repository:
 
 - `docs/security.md`, this repository's threat model, counts as a security policy, because code hosts look for `SECURITY.md` in `docs` too and the documents category ignores case. Findings are observations by name, and judging them is goal 006's.
 - "Not found: test configuration" for a Rust project with 375 tests: Cargo's test runner needs no configuration file, which `docs/project.md` says next to the table.
+
+## 4. Evaluations
+
+**Traceability.** Each of the 14 requirement IDs in `spec.md` has at least one test named after it (a short script, not committed): from 1 test (003-DIS-02, 003-DIS-06, 003-DOC-01, 003-FS-01) to 11 (003-REP-01). Determinism (003-DIS-06) is also checked by Spec 001's property test `det_06_creation_order_does_not_change_the_listing`, whose pool now holds discovery markers at their places and elsewhere (AC-009).
+
+**Mutation testing.** `cargo mutants` 27.1.0, restricted with `--in-diff` to the lines this spec changed in `src/` (`git diff main...8bef596`), with `-j 2` and the 100,001-file test skipped as before.
+
+- **Run 1** (commit `8bef596`): 146 mutants, 134 caught, 11 unviable, 1 missed, no timeout. The missed mutant turned `if !hidden` into `if hidden` where a listing fails partway, so that a listed hidden directory's entries would count against the walk's budget. A real filesystem cannot make a listing fail after some entries in a test, so the budget's cost is now one function, `files::cost`, used on both paths (commit `106c57f`).
+- **Run 2** (commit `106c57f`, `src/files.rs` only): 25 mutants, 24 caught, 1 unviable.
+
+No mutant of this spec's code survives.
+
+**Coverage.** `cargo llvm-cov` 0.9.3, all tests but the 100,001-file one, at commit `106c57f`: 97.50% of regions and 97.25% of lines overall; `discover.rs` 95.81% of lines, `report.rs` 99.80%, `text.rs` 100%, `files.rs` 96.70%, `detect.rs` 95.40%. The uncovered lines of this spec's code are the `const fn` constructors of the discovery table, evaluated at compile time as Spec 001's are, and the unreachable error branch of JSON serialization.
+
+## 5. Code review, round 1
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-05 |
+| Reviewer | Codex CLI 0.169.1 (`codex exec`, workspace-write sandbox in a private clone, no network), a different model family from the author |
+| Target | Commit `106c57f`: RD-001 to RD-006 and the first part of RD-007 |
+
+The reviewer ran `cargo test --locked` (375 tests), `scripts/check --offline`, and `git diff --check`, compared 30 runs of the binary against `main` (the same exit codes, diagnostics, manifest bytes, and JSON fields outside `repository`), and probed the hidden budget, symbolic and hard links, FIFOs, case variants, unreadable directories, and escaping with a script of its own. Socket binding was denied by its sandbox, so sockets were checked through the entry-type filter. Verdict: revise.
+
+| # | Severity | Finding | Disposition |
+|---|---|---|---|
+| 1 | Major | Two diagnostics held raw bidirectional characters: the commands `init` suggests for an undecided layout repeat `--name` and `--exclude` in shell quotes, and `config`'s edit by hand writes a TOML string. | Fixed by refusing the characters at the source: a project name or an excluded directory may not contain a bidirectional formatting character (`NameProblem::Bidirectional`, `PathProblem::Bidirectional`), so no manifest, suggested command, or edit by hand can hold one, and a manifest cannot read differently from what it says. 003-REP-03 narrows 001-MAN-03 and 002-CFG-02. `rep_03_bidirectional_characters_are_refused` (unit) and `rep_03_bidirectional_names_are_refused` (black box: `init --name`, `init --exclude`, `config add exclude`, and a directory name) were red first. |
+| 2 | Major | When the walk's budget ran out in a directory that sorts before `.git`, such as `!early`, the walk stopped before listing the hidden directories, so Git's head became unknown and CI empty, against 003-DIS-05. | Fixed. After the walk's budget runs out, the walk skips the pending directories without a hidden component, as it stopped before, but still lists the pending listed hidden directories (plan D-02). `dis_05_hidden_directories_are_listed_after_the_walk_stops`, red first. |
+| 3 | Minor | `ref: refs/heads/HEAD` was a branch, though `git check-ref-format --branch HEAD` refuses it. | Fixed: `HEAD` is not a valid branch name (`vcs_02_branch_names`, red first); plan D-03 and `docs/project.md` say so. |
+| 4 | Minor | The documents promised at most 1 KiB of `HEAD`, but the code reads one byte more to tell a larger file. | Fixed in wording, as for Spec 001's reads: 003-VCS-02 and `docs/project.md` now say "and one byte more". |
+| 5 | Minor | The FIFO case of `vcs_02_read_head` had no timeout, and the black-box helper waited for the child before reading its output, which a large report could block. | Fixed. The FIFO case runs on another thread with a five-second limit; `run_in` reads both outputs while the child runs and reaps it on timeout. |
+| 6 | Minor | The property test cited for AC-009 compared listings and detection, not findings or reports. | Fixed: it now compares the findings and both rendered reports. |
+| 7 | Minor | ADR-006 and the security baseline promised that no secret could reach a report, but a valid branch name is still text the repository chose. | Fixed in wording: the guarantee is that credential files are never read and only a valid branch name is shown; ADR-006, `docs/security.md` (SEC-A01), and `docs/project.md` say so. |
+| 8 | Minor | `docs/project.md` said the walk stops at the limit, without the hidden directories' own limit. | Fixed, with finding 2's rule. |
+| 9 | Minor | AC-016 was still open: no mutation, coverage, or CI evidence at the reviewed commit. | Mutation testing and coverage were recorded in section 4 after the reviewed commit; CI waits for the maintainer's authorization to push. |
+
+**These fixes were written by the author; round 2 re-verifies them.**

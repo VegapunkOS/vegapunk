@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 use serde::Deserialize;
 use toml::Spanned;
 
-use crate::text::{escape, quoted};
+use crate::text::{escape, is_bidirectional, quoted};
 
 /// The schema this version of Vegapunk reads and writes (001-MAN-02).
 pub const SCHEMA: i64 = 0;
@@ -73,6 +73,8 @@ pub enum NameProblem {
     TooLong,
     /// The name contains a control character.
     ControlCharacter,
+    /// The name contains a bidirectional formatting character (003-REP-03).
+    Bidirectional,
     /// The name starts or ends with whitespace.
     SurroundingWhitespace,
     /// The directory name is not valid UTF-8.
@@ -89,6 +91,7 @@ impl NameProblem {
             Self::Empty => "it is empty",
             Self::TooLong => "it is longer than 100 characters",
             Self::ControlCharacter => "it contains a control character",
+            Self::Bidirectional => "it contains a bidirectional formatting character",
             Self::SurroundingWhitespace => "it starts or ends with whitespace",
             Self::NotUtf8 => "it is not valid UTF-8",
             Self::NoName => "the directory has no name",
@@ -108,6 +111,8 @@ pub fn validate_name(name: &str) -> Result<(), NameProblem> {
         Err(NameProblem::TooLong)
     } else if name.chars().any(char::is_control) {
         Err(NameProblem::ControlCharacter)
+    } else if name.chars().any(is_bidirectional) {
+        Err(NameProblem::Bidirectional)
     } else if name.starts_with(char::is_whitespace) || name.ends_with(char::is_whitespace) {
         Err(NameProblem::SurroundingWhitespace)
     } else {
@@ -127,6 +132,8 @@ pub enum PathProblem {
     TooLong,
     /// The path contains a control character.
     ControlCharacter,
+    /// The path contains a bidirectional formatting character (003-REP-03).
+    Bidirectional,
     /// The path starts with `/`.
     Absolute,
     /// The path ends with `/`.
@@ -145,6 +152,7 @@ impl PathProblem {
             Self::Empty => "it is empty",
             Self::TooLong => "it is longer than 255 characters",
             Self::ControlCharacter => "it contains a control character",
+            Self::Bidirectional => "it contains a bidirectional formatting character",
             Self::Absolute => "it starts with /",
             Self::TrailingSlash => "it ends with /",
             Self::EmptyComponent => "it has an empty component",
@@ -165,6 +173,8 @@ pub fn validate_exclude(path: &str) -> Result<(), PathProblem> {
         Err(PathProblem::TooLong)
     } else if path.chars().any(char::is_control) {
         Err(PathProblem::ControlCharacter)
+    } else if path.chars().any(is_bidirectional) {
+        Err(PathProblem::Bidirectional)
     } else if path.starts_with('/') {
         Err(PathProblem::Absolute)
     } else if path.ends_with('/') {
@@ -896,6 +906,42 @@ mod tests {
             assert!(!error.problem.contains(&"A".repeat(101)), "{error:?}");
             assert!(!error.problem.contains(&"B".repeat(101)), "{error:?}");
         }
+    }
+
+    #[test]
+    fn rep_03_bidirectional_characters_are_refused() {
+        for character in ['\u{61c}', '\u{200f}', '\u{202e}', '\u{2066}'] {
+            assert_eq!(
+                validate_name(&format!("a{character}b")),
+                Err(NameProblem::Bidirectional)
+            );
+            assert_eq!(
+                validate_exclude(&format!("a{character}b")),
+                Err(PathProblem::Bidirectional)
+            );
+        }
+        // Control characters are still reported first.
+        assert_eq!(
+            validate_name("\u{1b}\u{202e}"),
+            Err(NameProblem::ControlCharacter)
+        );
+        assert_eq!(
+            validate_exclude("\u{1b}\u{202e}"),
+            Err(PathProblem::ControlCharacter)
+        );
+        assert_eq!(
+            NameProblem::Bidirectional.describe(),
+            "it contains a bidirectional formatting character"
+        );
+        assert_eq!(
+            PathProblem::Bidirectional.describe(),
+            "it contains a bidirectional formatting character"
+        );
+        let error = parse("schema = 0\n[project]\nname = \"a\u{202e}b\"\n".as_bytes())
+            .expect_err("a bidirectional character is invalid");
+        let shown = crate::Error::InvalidManifest(error).to_string();
+        assert!(shown.contains("bidirectional"), "{shown}");
+        assert!(!shown.contains('\u{202e}'), "{shown:?}");
     }
 
     #[test]
