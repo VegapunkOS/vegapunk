@@ -48,6 +48,8 @@ The author compared `docs/cli.md`, `docs/project.md`, `docs/security.md`, `docs/
 
 No mutant of this spec's code survives.
 
+**Coverage.** `cargo llvm-cov` 0.9.3, all tests but the 100,001-file one, at commit `6d0d7eb`: 97.80% of regions and 97.88% of lines overall; `doctor.rs` 99.92% of lines, `report.rs` 99.36%, `project.rs` 97.95%, `files.rs` 96.76%.
+
 ## 5. Code review, round 1
 
 **Reviewer:** OpenAI Codex (`codex exec`, workspace-write sandbox on a private clone), at commit `716f5b4`, asked for correctness against every requirement and criterion, the quality of the judgments and of the advice (trying each piece of advice), safety, regressions of Specs 001 to 004, test strength, and documentation accuracy. It ran `cargo test --locked` (483 tests), `scripts/check --offline`, and probes, and found no regression in 25 comparisons of `init`, interactive `init`, `project`, and `config` against the base. **Verdict:** REVISE, with 3 major and 10 minor findings.
