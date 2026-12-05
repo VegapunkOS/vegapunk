@@ -1921,3 +1921,134 @@ fn s002_det_02_root_declaration_still_counts() {
         "{stdout}"
     );
 }
+
+#[test]
+fn cmd_02_invalid_paths_are_usage_errors() {
+    let (_parent, dir) = initialized();
+    let before = snapshot(&dir);
+    let long = "a".repeat(256);
+    for (path, reason) in [
+        ("../x", "it has a . or .. component"),
+        ("/abs", "it starts with /"),
+        ("a//b", "it has an empty component"),
+        ("a/", "it ends with /"),
+        ("./a", "it has a . or .. component"),
+        ("a/./b", "it has a . or .. component"),
+        ("", "it is empty"),
+        (long.as_str(), "it is longer than 255 characters"),
+        ("a\tb", "it contains a control character"),
+    ] {
+        for action in ["add", "remove"] {
+            let output = run_in(&dir, &["config", action, "exclude", "--", path]);
+            assert_usage_error_without_changes(&output, &dir, &before);
+            let shown = path.replace('\t', "\\t");
+            assert_eq!(
+                text(&output.stderr),
+                format!("error: cannot exclude '{shown}': {reason}\n"),
+                "{action} {path:?}"
+            );
+        }
+    }
+    let output = vegapunk_in(&dir)
+        .args(["config", "add", "exclude"])
+        .arg(OsStr::from_bytes(b"f\xffo"))
+        .output()
+        .expect("the binary should start");
+    assert_usage_error_without_changes(&output, &dir, &before);
+    assert_eq!(
+        text(&output.stderr),
+        "error: cannot exclude 'f\u{fffd}o': it is not valid UTF-8\n"
+    );
+    assert_success(&run_in(
+        &dir,
+        &["config", "add", "exclude", &"é".repeat(255)],
+    ));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn cmd_08_unreadable_replacement_is_not_published() {
+    // An inherited ACL makes every new file in `.vegapunk` unreadable, while
+    // the existing manifest stays readable.
+    let (_parent, dir) = initialized();
+    let vegapunk = dir.join(".vegapunk");
+    let acl = |args: &[&str]| {
+        let status = Command::new("/bin/chmod")
+            .args(args)
+            .arg(&vegapunk)
+            .status()
+            .expect("chmod runs");
+        assert!(status.success(), "{args:?}");
+    };
+    acl(&["+a", "everyone deny read,file_inherit,only_inherit"]);
+    let before = manifest_of(&dir);
+    let output = run_in(&dir, &["config", "set", "layout", "single"]);
+    let left = fs::symlink_metadata(dir.join(TEMPORARY)).is_ok();
+    acl(&["-N"]);
+    assert_runtime_error(&output);
+    assert!(
+        text(&output.stderr).starts_with("error: could not read back .vegapunk/project.toml.tmp: "),
+        "{}",
+        text(&output.stderr)
+    );
+    assert_eq!(manifest_of(&dir), before);
+    assert!(!left);
+}
+
+#[test]
+fn cmd_08_failed_write_removes_the_temporary_file() {
+    // With a file-size limit of 0 and SIGXFSZ ignored, writing the temporary
+    // file fails with an ordinary error.
+    let (_parent, dir) = initialized();
+    let before = manifest_of(&dir);
+    let mut command = Command::new("/bin/sh");
+    command
+        .arg("-c")
+        .arg("trap '' XFSZ && ulimit -f 0 && exec \"$0\" config set layout single")
+        .arg(env!("CARGO_BIN_EXE_vegapunk"))
+        .env_clear()
+        .current_dir(&dir);
+    if std::env::var_os("LLVM_PROFILE_FILE").is_some() {
+        command.env("LLVM_PROFILE_FILE", "/dev/null");
+    }
+    let output = command.output().expect("the shell should start");
+    assert_runtime_error(&output);
+    let stderr = text(&output.stderr);
+    assert!(
+        stderr.starts_with("error: could not write .vegapunk/project.toml.tmp: "),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("was made"), "{stderr}");
+    assert_eq!(manifest_of(&dir), before);
+    assert!(fs::symlink_metadata(dir.join(TEMPORARY)).is_err());
+}
+
+#[test]
+fn cmd_03_change_in_effect_opens_nothing_for_writing() {
+    // With `.vegapunk` and the manifest read-only, any attempt to write fails.
+    if !permissions_apply() {
+        eprintln!("skipped: permissions do not stop this user (root?)");
+        return;
+    }
+    let (_parent, dir) = initialized();
+    fs::write(
+        dir.join(MANIFEST_PATH),
+        format!("{}# note\n", manifest_of(&dir)),
+    )
+    .unwrap();
+    let vegapunk = dir.join(".vegapunk");
+    fs::set_permissions(dir.join(MANIFEST_PATH), fs::Permissions::from_mode(0o444)).unwrap();
+    fs::set_permissions(&vegapunk, fs::Permissions::from_mode(0o555)).unwrap();
+    let outputs: Vec<Output> = [
+        &["config", "unset", "layout"][..],
+        &["config", "remove", "exclude", "x"],
+    ]
+    .iter()
+    .map(|args| run_in(&dir, args))
+    .collect();
+    fs::set_permissions(&vegapunk, fs::Permissions::from_mode(0o755)).unwrap();
+    for output in outputs {
+        assert_success(&output);
+        assert!(text(&output.stdout).starts_with("No change: "));
+    }
+}

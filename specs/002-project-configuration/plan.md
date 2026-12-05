@@ -81,13 +81,13 @@ A manifest is canonical when `render(&parse(bytes)?) == bytes`.
 1. Check again, without following links, that `.vegapunk` is a directory and the manifest a regular file (001-FS-01), and keep the manifest's metadata: permission bits, owner, group, and link count. More than one link is `Unreplaceable(Refusal::Links)`.
 2. Create `.vegapunk/project.toml.tmp` with `create_new` and mode `0600`. `create_new` fails on any existing entry, dangling symbolic links included: that is `StaleTemporary`, and nothing is removed.
 3. Compare the new file's owner and group with the manifest's, with `check_owner(manifest: Owner, temporary: Owner) -> Result<(), Refusal>`, a pure function: a difference is `Refusal::Owner`, and the temporary file is removed. The owner and group of a new file are known only once it exists, so this check comes after step 2 (002-CMD-09).
-4. Set the temporary file's permission bits to the manifest's (`File::set_permissions`, so the umask does not apply), then write and `sync_all`.
-5. Rename it onto `project.toml`.
+4. Set the temporary file's read, write, and execute bits to the manifest's (`File::set_permissions`, so the umask does not apply), then write and `sync_all`.
+5. Open the temporary file for reading: an access control list inherited from `.vegapunk` can make a new file unreadable, and Vegapunk never publishes a manifest it cannot read back. Then rename it onto `project.toml`.
 6. Sync `.vegapunk`. A failure is `AfterChange { cause, durable: false }`: the new manifest is in place.
 
-A failure in steps 3 to 5 removes the temporary file, and only it; if that fails too, `LeftBehind` names it (002-CMD-08). Access control lists, extended attributes, and file flags are not copied (ADR-005). The assumption of Spec 001 section 2 still holds, including against a second Vegapunk command: no lock is taken.
+A failure in steps 3 to 5 removes the temporary file, and only it; if that fails too, `LeftBehind` names it (002-CMD-08). `after_cleanup(cause, removal)` makes that decision apart from the filesystem, so a failed removal can be tested. `project::with_edit` adds the edit by hand to a refusal, also inside `LeftBehind`. Access control lists, extended attributes, and file flags are not copied (ADR-005). The assumption of Spec 001 section 2 still holds, including against a second Vegapunk command: no lock is taken.
 
-Why not restore the old manifest when the report cannot be written, as `init` removes what it created? A second replacement can fail in its own ways, and `config` is idempotent: after any exit code 3, running the same command again makes the change or reports it in effect. `init` cannot be rerun once `.vegapunk` exists, so it undoes; `config` does not need to.
+Why not restore the old manifest when the report cannot be written, as `init` removes what it created? A second replacement can fail in its own ways, and `config` is idempotent: after an exit code 3, running the same command again makes the change or reports it in effect, once any temporary file the message named is removed. `init` cannot be rerun once `.vegapunk` exists, so it undoes; `config` does not need to.
 
 ### D-05 · Detection
 

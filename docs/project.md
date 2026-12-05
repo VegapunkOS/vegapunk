@@ -49,7 +49,7 @@ exclude = ["examples", "tests/fixtures"]
 
 ### Decisions only
 
-The manifest records what a person, or an agent acting for one, decided: the name, the layout when it was decided, and the excluded directories. What Vegapunk can detect from the repository, such as technologies, components, and a detected layout, is recomputed by every command and never written to the manifest, so it cannot go stale.
+The manifest records what a person, or an agent acting for one, decided: the name, the layout when it was decided, and the excluded directories. What Vegapunk can detect from the repository, such as technologies, components, and a detected layout, is recomputed whenever a command shows the project, and never written to the manifest, so it cannot go stale.
 
 The manifest and everything under `.vegapunk/` never contain secrets, credentials, operational state, logs, or evidence.
 
@@ -61,7 +61,7 @@ Vegapunk never rewrites a manifest as a side effect. `vegapunk config` changes o
 
 - A change already in effect writes nothing and succeeds.
 - Any other change rewrites the manifest only if it is canonical. A manifest with comments or other formatting is never rewritten: `config` refuses and gives the change to make by hand.
-- The new manifest replaces the old one through a temporary file and a rename, with the same permission bits. A manifest with other hard links, or with another owner or group, is refused.
+- The new manifest replaces the old one through a temporary file and a rename, with the same read, write, and execute bits, and only if Vegapunk can read it back. A manifest with other hard links, or with another owner or group, is refused.
 
 The manifest can still be edited by hand. It stays valid as long as it follows the keys above; it stops being canonical as soon as it differs from the form Vegapunk writes.
 

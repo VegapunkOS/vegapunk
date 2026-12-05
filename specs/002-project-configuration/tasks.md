@@ -129,7 +129,7 @@ pub fn is_canonical(bytes: &[u8], manifest: &Manifest) -> bool;
 
 ### Task 5 · PC-005 · Replacing the manifest
 
-- **Status:** Done. A failure after the temporary file exists and before the rename is exercised by the hard-link refusal, which removes it; a failed write, sync, or rename cannot be caused from a test without a seam, and the removal code is the same. `cmd_08_failed_directory_sync_reports_the_change` covers the failure after the rename here; PC-006 covers it end to end. `s002_prj_03_project_with_vegapunk_but_no_manifest` checks the message through the binary.
+- **Status:** Done. Corrected after the Codex code review (review section 6): the hard-link refusal now comes before the temporary file, so it does not exercise the clean-up. The clean-up is exercised by the group refusal and by `cmd_08_failed_write_removes_the_temporary_file`, where a file-size limit makes the write fail; `after_cleanup` takes the removal's result, so a failed removal is unit-tested. `cmd_08_failed_directory_sync_reports_the_change` covers the failure after the rename here; PC-006 covers it end to end. `s002_prj_03_project_with_vegapunk_but_no_manifest` checks the message through the binary.
 - **Depends on:** PC-001
 - **Size:** M
 - **Covers:** 002-CMD-05, 002-CMD-06, 002-CMD-08 (before and at the rename), 002-PRJ-03, 002-FS-01 (D-04)
@@ -172,16 +172,16 @@ pub fn is_canonical(bytes: &[u8], manifest: &Manifest) -> bool;
 
 ### Task 8 · PC-008 · Close-out
 
-- **Status:** Not started
+- **Status:** In progress. Dogfooding, traceability, mutation testing, coverage, and code-review round 1 are done and recorded (review sections 3 to 6); round 2, CI, and the pull request remain.
 - **Depends on:** PC-007
 - **Size:** M
 - **Covers:** AC-018; the definition of done
 - **Deliverables:** `review.md` completed: each AC with its evidence, the traceability check, the evaluations, and the code-review rounds.
 
-- [ ] **Step 1: Dogfood** in a scratch clone: `vegapunk config set layout single`, then `unset layout`, on Vegapunk's own manifest; the bytes return to the committed ones. Record the output.
-- [ ] **Step 2:** `scripts/check` and `scripts/check --offline`; the traceability check (every requirement ID of `spec.md` names a test).
-- [ ] **Step 3:** `cargo mutants` on the changed modules; kill or justify every survivor in `review.md`.
-- [ ] **Step 4:** `cargo llvm-cov`; record coverage of the changed modules and explain any uncovered branch.
+- [x] **Step 1: Dogfood** in a scratch clone: `vegapunk config set layout single`, then `unset layout`, on Vegapunk's own manifest; the bytes return to the committed ones. Record the output.
+- [x] **Step 2:** `scripts/check` and `scripts/check --offline`; the traceability check (every requirement ID of `spec.md` names a test).
+- [x] **Step 3:** `cargo mutants` on the changed modules; kill or justify every survivor in `review.md`.
+- [x] **Step 4:** `cargo llvm-cov`; record coverage of the changed modules and explain any uncovered branch.
 - [ ] **Step 5:** Codex code review, up to two rounds, as for Spec 001. Mark author-written fixes as not re-verified until a reviewer checks them.
 - [ ] **Step 6:** Push and open a draft pull request on `goal-002-project-manifest`; record the CI run.
 - [ ] **Step 7:** Ask the maintainer to ratify ADR-005, which also amends ADR-004 rule 6.

@@ -1276,6 +1276,10 @@ mod tests {
             let removes =
                 |order: &[String]| order.iter().cloned().map(Change::RemoveExclude).collect();
             let added = apply_all(&start, adds(&paths));
+            let mut expected = paths.clone();
+            expected.sort_unstable();
+            expected.dedup();
+            prop_assert_eq!(&added.exclude, &expected);
             prop_assert_eq!(render(&added), render(&apply_all(&start, adds(&shuffled))));
             prop_assert_eq!(render(&apply_all(&added, removes(&shuffled))), render(&start));
         }

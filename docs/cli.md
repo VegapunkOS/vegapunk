@@ -43,7 +43,7 @@ Options:
   -h, --help             Print help
 ```
 
-`init` checks, in this order, and stops at the first problem:
+After the arguments are parsed (exit code 2) and the current directory is read (exit code 3), `init` checks, in this order, and stops at the first problem:
 
 1. **The project name**, from `--name` or else the name of the current directory. It must follow the [name rules](project.md#keys). A name that breaks them, or a directory name that is not valid UTF-8, is a usage error (exit code 2) whose message suggests `--name`. Use `--name=-x` for a name that starts with `-`.
 2. **Each excluded directory,** from `--exclude`, in the order given. It must follow the [exclusion rules](project.md#excluded-directories); the first invalid one is a usage error (exit code 2): `error: cannot exclude '<path>': <reason>`. A path given twice is recorded once. Use `--exclude=-x` for a path that starts with `-`.
@@ -64,7 +64,7 @@ Or exclude directories that are not part of the project, such as test fixtures:
   vegapunk init --exclude <directory>
 ```
 
-The suggested commands repeat `--name`, every `--exclude`, and `--json` when they were given, each value quoted for a POSIX shell. The other reasons are a workspace file with projects in fewer than two directories, and an incomplete detection, which lists its gaps.
+The suggested commands repeat `--name`, the excluded directories, sorted and each once, and `--json` when they were given, each value quoted for a POSIX shell. The other reasons are a workspace file with projects in fewer than two directories, and an incomplete detection, which lists its gaps.
 
 Then `init` creates the directory `.vegapunk` and the file `.vegapunk/project.toml`, and nothing else. It writes the manifest to a temporary file and renames it, so `project.toml` is never partially written, and it flushes the file and both directories to disk before it reports success. It prints `Created .vegapunk/project.toml`, an empty line, and the [text report](#text-report); with `--json`, it prints only the [JSON report](#json-report).
 
@@ -139,14 +139,14 @@ Make the change by hand: in the project table, set layout = "single"
 8. **The temporary file.** If anything exists at `.vegapunk/project.toml.tmp`, `config` changes and removes nothing, says to remove it if an earlier command was interrupted, and exits with code 3.
 9. **Owner and group.** `config` creates the temporary file and refuses, with the edit by hand and exit code 3, a manifest whose owner or group differs from the new file's, because replacing it would change them. It removes the temporary file first.
 
-Then it writes the new manifest to `.vegapunk/project.toml.tmp`, gives it the manifest's permission bits before writing, flushes it, renames it onto `project.toml`, flushes `.vegapunk`, and prints one line, such as `Updated .vegapunk/project.toml: "examples" excluded`. Access control lists, extended attributes, and file flags of the old manifest are not kept.
+Then it writes the new manifest to `.vegapunk/project.toml.tmp`, gives it the manifest's read, write, and execute bits before writing, flushes it, opens it for reading, renames it onto `project.toml`, flushes `.vegapunk`, and prints one line, such as `Updated .vegapunk/project.toml: "examples" excluded`. Setuid, setgid, and sticky bits, access control lists, extended attributes, and file flags of the old manifest are not kept. Access rules the new file gets from `.vegapunk`, such as an inherited access control list, apply to it; if they leave it unreadable, `config` refuses before the rename, with `error: could not read back .vegapunk/project.toml.tmp`.
 
-Every failure says whether the change was made:
+A failure says that the change was made when it was; a failure that does not say so changed nothing:
 
-- **Before the rename,** the manifest is unchanged and the temporary file is removed. If it cannot be removed, the message names it.
+- **Before the rename,** the manifest is unchanged and the temporary file is removed. If it cannot be removed, the message names it, and the next `config` reports it until it is removed.
 - **After the rename,** if `.vegapunk` cannot be flushed to disk or the success line cannot be written, `config` exits with code 3 and adds that the change was made, and, in the first case, that it may not survive a crash.
 
-In every case, running the same command again is safe: it makes the change, or reports that it is already in effect.
+Running the same command again is then safe: it makes the change, or reports that it is already in effect, once any temporary file the message named is removed. If `config` is killed while writing, by a signal or a file-size limit, the manifest is the old one or the new one, never partial, and the temporary file may remain.
 
 `config` takes no lock. Like every command, it assumes that nothing else changes the project directory while it runs, including another `vegapunk config`: two that overlap can lose one change.
 

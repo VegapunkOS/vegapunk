@@ -168,6 +168,23 @@ pub fn show(root: &Path, json: bool, stdout: &mut dyn Write) -> Result<(), Error
     report::write(stdout, &output)
 }
 
+/// A refusal of `config`, with the change to make by hand (002-CMD-04,
+/// 002-CMD-06), also when its temporary file could not be removed. Any other
+/// error is returned as it is.
+fn with_edit(error: Error, change: &Change) -> Error {
+    match error {
+        Error::NotCanonical | Error::Unreplaceable(_) => Error::ByHand {
+            cause: Box::new(error),
+            edit: change.by_hand(),
+        },
+        Error::LeftBehind { cause, left } => Error::LeftBehind {
+            cause: Box::new(with_edit(*cause, change)),
+            left,
+        },
+        other => other,
+    }
+}
+
 /// `vegapunk config`: makes one change to the manifest of the current
 /// directory, in the order of checks of 002-CMD-09.
 ///
@@ -184,17 +201,10 @@ pub fn config(root: &Path, change: &Change, stdout: &mut dyn Write) -> Result<()
         return report::write(stdout, &format!("No change: {}\n", change.in_effect()));
     };
     let contents = within_limit(manifest::render(&next))?;
-    let by_hand = |cause| Error::ByHand {
-        cause: Box::new(cause),
-        edit: change.by_hand(),
-    };
     if !manifest::is_canonical(&bytes, &current) {
-        return Err(by_hand(Error::NotCanonical));
+        return Err(with_edit(Error::NotCanonical, change));
     }
-    files::replace_manifest(root, contents.as_bytes()).map_err(|error| match error {
-        Error::Unreplaceable(_) => by_hand(error),
-        other => other,
-    })?;
+    files::replace_manifest(root, contents.as_bytes()).map_err(|error| with_edit(error, change))?;
     report::write(
         stdout,
         &format!("Updated {}: {}\n", manifest::PATH, change.done()),
@@ -260,6 +270,38 @@ mod tests {
         )
         .unwrap_err();
         assert!(matches!(error, Error::Output(_)), "{error:?}");
+    }
+
+    #[test]
+    fn cmd_06_refusals_carry_the_edit() {
+        let change = Change::SetLayout(Layout::Single);
+        let edit = "in the project table, set layout = \"single\"";
+        match with_edit(Error::Unreplaceable(files::Refusal::Owner), &change) {
+            Error::ByHand { cause, edit: given } => {
+                assert!(matches!(*cause, Error::Unreplaceable(_)));
+                assert_eq!(given, edit);
+            }
+            other => assert!(matches!(other, Error::ByHand { .. }), "{other:?}"),
+        }
+        // A refusal whose temporary file could not be removed keeps the edit.
+        let left = Error::LeftBehind {
+            cause: Box::new(Error::Unreplaceable(files::Refusal::Owner)),
+            left: vec![".vegapunk/project.toml.tmp".to_owned()],
+        };
+        let shown = with_edit(left, &change).to_string();
+        assert!(
+            shown.contains(&format!("Make the change by hand: {edit}\n")),
+            "{shown}"
+        );
+        assert!(
+            shown.ends_with("left behind: .vegapunk/project.toml.tmp\n"),
+            "{shown}"
+        );
+        // Other errors pass unchanged.
+        assert!(matches!(
+            with_edit(Error::StaleTemporary, &change),
+            Error::StaleTemporary
+        ));
     }
 
     /// Accepts everything, then fails to flush.

@@ -59,18 +59,19 @@ pub fn read_manifest(root: &Path) -> Result<Vec<u8>, Error> {
     Ok(contents)
 }
 
-/// Checks the type of `root/path` without following a symbolic link.
-/// `in_directory` says whether `path` is inside `.vegapunk`, so that a
-/// missing manifest can say that `.vegapunk` exists (002-PRJ-03).
+/// Checks the type of `root/path` without following a symbolic link, and
+/// returns its metadata. `in_directory` says whether `path` is inside
+/// `.vegapunk`, so that a missing manifest can say that `.vegapunk` exists
+/// (002-PRJ-03).
 fn expect_type(
     root: &Path,
     path: &'static str,
     expected: &'static str,
     is_expected: fn(&fs::FileType) -> bool,
     in_directory: bool,
-) -> Result<(), Error> {
+) -> Result<fs::Metadata, Error> {
     match fs::symlink_metadata(root.join(path)) {
-        Ok(metadata) if is_expected(&metadata.file_type()) => Ok(()),
+        Ok(metadata) if is_expected(&metadata.file_type()) => Ok(metadata),
         Ok(metadata) => Err(Error::WrongFileType {
             path,
             expected,
@@ -283,12 +284,7 @@ pub fn check_owner(manifest: Owner, temporary: Owner) -> Result<(), Refusal> {
 /// [`Error::AfterChange`] if `.vegapunk` could not be flushed to disk.
 pub fn replace_manifest(root: &Path, contents: &[u8]) -> Result<(), Error> {
     expect_type(root, DIRECTORY, "a directory", fs::FileType::is_dir, false)?;
-    expect_type(root, PATH, "a regular file", fs::FileType::is_file, true)?;
-    let manifest = fs::symlink_metadata(root.join(PATH)).map_err(|source| Error::Io {
-        action: "read",
-        path: PATH.to_owned(),
-        source,
-    })?;
+    let manifest = expect_type(root, PATH, "a regular file", fs::FileType::is_file, true)?;
     if manifest.nlink() > 1 {
         return Err(Error::Unreplaceable(Refusal::Links));
     }
@@ -314,13 +310,7 @@ pub fn replace_manifest(root: &Path, contents: &[u8]) -> Result<(), Error> {
         }
     };
     if let Err(cause) = publish_replacement(root, file, &manifest, contents) {
-        return Err(match fs::remove_file(root.join(TEMPORARY)) {
-            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Error::LeftBehind {
-                cause: Box::new(cause),
-                left: vec![TEMPORARY.to_owned()],
-            },
-            _ => cause,
-        });
+        return Err(after_cleanup(cause, fs::remove_file(root.join(TEMPORARY))));
     }
     sync_directory(&root.join(DIRECTORY)).map_err(|source| Error::AfterChange {
         cause: Box::new(Error::Io {
@@ -330,6 +320,19 @@ pub fn replace_manifest(root: &Path, contents: &[u8]) -> Result<(), Error> {
         }),
         durable: false,
     })
+}
+
+/// The error for a failure before the rename, once the temporary file was
+/// removed, or not (002-CMD-08). Apart from the filesystem, so that tests
+/// can give it a removal that fails.
+fn after_cleanup(cause: Error, removal: std::io::Result<()>) -> Error {
+    match removal {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Error::LeftBehind {
+            cause: Box::new(cause),
+            left: vec![TEMPORARY.to_owned()],
+        },
+        _ => cause,
+    }
 }
 
 /// Plan D-04, steps 3 to 5, on the temporary file this invocation created.
@@ -356,6 +359,10 @@ fn publish_replacement(
         .map_err(step("create"))?;
     file.write_all(contents).map_err(step("write"))?;
     file.sync_all().map_err(step("write"))?;
+    // A new file can get access rules the old one lacks, such as an access
+    // control list `.vegapunk` passes to new files. Vegapunk never publishes
+    // a manifest it cannot read back.
+    fs::File::open(root.join(TEMPORARY)).map_err(step("read back"))?;
     fs::rename(root.join(TEMPORARY), root.join(PATH)).map_err(step("rename"))
 }
 
@@ -1035,10 +1042,36 @@ mod tests {
     }
 
     #[test]
+    fn cmd_08_cleanup_outcomes() {
+        let cause = || Error::StaleTemporary;
+        assert!(matches!(
+            after_cleanup(cause(), Ok(())),
+            Error::StaleTemporary
+        ));
+        let gone = std::io::Error::from(std::io::ErrorKind::NotFound);
+        assert!(matches!(
+            after_cleanup(cause(), Err(gone)),
+            Error::StaleTemporary
+        ));
+        let denied = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+        match after_cleanup(cause(), Err(denied)) {
+            Error::LeftBehind { cause, left } => {
+                assert!(matches!(*cause, Error::StaleTemporary));
+                assert_eq!(left, [TEMPORARY]);
+            }
+            other => assert!(matches!(other, Error::LeftBehind { .. }), "{other:?}"),
+        }
+    }
+
+    #[test]
     fn cmd_05_replaces_atomically() {
         let dir = with_manifest("old\n");
+        let inode = |dir: &Path| fs::metadata(dir.join(PATH)).unwrap().ino();
+        let before = inode(dir.path());
         replace_manifest(dir.path(), b"new\n").unwrap();
         assert_eq!(fs::read(dir.path().join(PATH)).unwrap(), b"new\n");
+        // A new file was renamed into place; the old one was not rewritten.
+        assert_ne!(inode(dir.path()), before);
         assert!(temporary_is_absent(dir.path()));
         let names: Vec<_> = fs::read_dir(dir.path().join(DIRECTORY))
             .unwrap()

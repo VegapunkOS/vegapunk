@@ -65,3 +65,88 @@ The audit found one defect. `docs/cli.md`, following 002-CMD-09, said that hard 
 | `docs/security.md` | `config` replaces only the manifest, leaves the temporary path alone, keeps permission bits, refuses links and other owners, never writes more than 64 KiB | The `cmd_02`, `cmd_05`, `cmd_06`, and `cfg_04` tests above, with snapshots of the whole directory |
 | | Two overlapping commands can lose a change | Documented assumption, not tested |
 | `docs/architecture.md`, `docs/roadmap.md`, `AGENTS.md`, `README.md` | Modules, ADR-005, goal 003, the map, the help transcript | `s001_doc_02`, `s001_doc_03`, `s001_doc_05`, `s002_doc_01_other_documents_describe_config` |
+
+## 3. Dogfooding
+
+On 2026-12-04, in a scratch clone of `goal-003-project-configuration`, with the release build, on Vegapunk's own manifest:
+
+```
+before: 0e059a443c18c79fe9c2203676275a67a090a59f  .vegapunk/project.toml
+$ vegapunk config set layout single
+Updated .vegapunk/project.toml: layout = "single"
+$ vegapunk project
+Layout:    single, recorded in .vegapunk/project.toml
+$ vegapunk config set layout single
+No change: layout is already "single"
+$ vegapunk config add exclude tests
+Updated .vegapunk/project.toml: "tests" excluded
+$ vegapunk config remove exclude tests
+Updated .vegapunk/project.toml: "tests" no longer excluded
+$ vegapunk config unset layout
+Updated .vegapunk/project.toml: layout removed
+after:  0e059a443c18c79fe9c2203676275a67a090a59f  .vegapunk/project.toml
+```
+
+Every command exited with 0, the manifest returned to its committed bytes, and `git status` was clean. The `project` output is shortened here to its layout line.
+
+## 4. Acceptance criteria
+
+| AC | Evidence | Result |
+|---|---|---|
+| AC-001 | `s002_ini_01_exclusion_decides_the_layout`: exact manifest bytes, the layout line, the `Excluded:` line, and no fixture component | Pass |
+| AC-002 | `s002_ini_02_suggestions_quote_every_option`, with `--name 'my app'` and a path holding `'`; the suggested command then succeeds | Pass |
+| AC-003 | `s002_ini_01_invalid_paths_are_usage_errors` and `cmd_02_invalid_paths_are_usage_errors` (`config add` and `remove`): every case, the non-UTF-8 path, and the 255-character path | Pass |
+| AC-004 | `cmd_01_round_trip_of_every_change`: six changes, each manifest's exact bytes, each `project --json` | Pass |
+| AC-005 | `cmd_03_change_in_effect_writes_nothing`: the four no-ops on a canonical manifest, one with a comment, and one with a temporary file; bytes, modification time, and inode unchanged | Pass |
+| AC-006 | `cmd_04_non_canonical_is_refused`: a comment and an inline table, exact message | Pass |
+| AC-007 | `cmd_02_manifest_problems`: eight cases, whole-directory snapshots | Pass |
+| AC-008 | `s002_cli_01_usage_errors`, `cmd_09_path_before_manifest` | Pass |
+| AC-009 | `s002_det_02_exclusions_with_no_effect` | Pass |
+| AC-010 | `s002_det_01_budget_pair`, `s002_det_01_unreadable_excluded_directory_is_no_gap` | Pass |
+| AC-011 | `s002_prj_01_init_json_excluded` (raw output of `init --json` and `project --json`, paths given out of order), `s002_prj_01_json_excluded_before_complete` | Pass |
+| AC-012 | `cfg_04_size_boundary`, `cfg_04_init_size_boundary`, `cfg_04_config_size_boundary`: 65,536 bytes written and read back; one byte more refused with exit 2 and nothing written | Pass |
+| AC-013 | `cmd_05_mode_is_kept` (under `umask 022`), `cmd_05_keeps_the_permission_bits` | Pass |
+| AC-014 | `cmd_06_hard_link_and_group_change_are_refused`; its group half ran on macOS | Pass |
+| AC-015 | `cmd_08_failed_directory_sync` (then the same command reports no change), `cmd_08_failing_writer_after_the_change`, and on Linux `cmd_08_full_stdout_keeps_the_change` | Pass on macOS; the Linux test runs in CI |
+| AC-016 | `cmd_08_failure_before_rename`, `cmd_08_failure_before_the_temporary_file_creates_nothing` | Pass |
+| AC-017 | `s002_prj_02_project_advice`, which then follows the advice | Pass |
+| AC-018 | Sections 5 and 6 | See below |
+
+`cmd_02_invalid_paths_are_usage_errors` was added at close-out, after the behavior: it passed on its first run, so it is a regression test for AC-003, not a test that drove the code.
+
+## 5. Evaluations
+
+**Traceability.** Each of the 24 requirement IDs in `spec.md` has at least one test named after it (a short script, not committed): from 1 test for 002-CMD-01 and 002-CMD-02 to 7 for 002-DET-01 and 002-CMD-08.
+
+**Mutation testing.** `cargo mutants` 27.1.0, restricted with `--in-diff` to the lines spec 002 changed in `src/` (`git diff f88ddfa..d39a2f8`), with `-j 2` and the 100,001-file test skipped as for spec 001.
+
+- **Run 1** (commit `d39a2f8`): 111 mutants, 101 caught, 6 unviable, 1 timeout, 3 missed. The timeout removes `expect_type`'s check, so a test blocks on a FIFO; the suite detects it by not finishing, as in spec 001. The 3 missed mutants were all in the decision to report a temporary file that could not be removed, which no test could reach. `after_cleanup` now takes the removal's result, and `cmd_08_cleanup_outcomes` tests it: 4 caught, 1 unviable.
+- **Fixes of the code review** (section 6): 11 mutants, 8 caught, 2 unviable, 1 missed. The missed one made the guard of `with_edit`'s `LeftBehind` arm always true, which changes nothing: the guard was redundant and was removed. A re-run: 2 caught, 1 unviable.
+
+No mutant of spec 002's code survives.
+
+**Coverage.** `cargo llvm-cov` 0.9.3, all tests but the 100,001-file one: 96.98% of regions and 96.93% of lines overall; `manifest.rs` 99.23% of lines, `report.rs` 99.67%, `text.rs` 100%, `files.rs` 95.75%, `project.rs` 95.75%, `error.rs` 97.54%, `cli.rs` 92.83%. The uncovered lines of spec 002's code are the fallbacks of `cli::change` and `cli::missing`, which clap makes unreachable, as with spec 001's dispatch fallback. A second `lstat` of the manifest in `replace_manifest` could fail only if another process changed it; `expect_type` now returns the metadata it already read, so that line is gone.
+
+## 6. Code review, round 1
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-04 |
+| Reviewer | Codex CLI 0.169.1, as in section 1 |
+| Target | Commit `d39a2f8`: the revised spec and tasks, and PC-001 to PC-007 |
+
+The reviewer reran `scripts/check --offline` (307 tests), the requirement-name and link checks, and probes with the built binary: macOS access control lists, a file-size limit (`RLIMIT_FSIZE`) with and without `SIGXFSZ`, special mode bits, and a deleted current directory. It confirmed AC-001 to AC-017 independently, with the reservations below, and found AC-018 incomplete at that commit, which section 5 completes.
+
+| # | Severity | Finding | Disposition |
+|---|---|---|---|
+| 1 | Major | On macOS, an access control list that `.vegapunk` passes to new files applies to the replacement: with `deny read`, `config` reported success and the next `project` could not read the manifest; with `allow read`, a `0600` manifest gained a read grant. ADR-005's claim that a private manifest is never briefly readable by others was stronger than the mode check. | Fixed in part. `replace_manifest` opens the temporary file for reading before the rename, so Vegapunk never publishes a manifest it cannot read back: `cmd_08_unreadable_replacement_is_not_published` (macOS) failed first. An inherited grant cannot be detected without reading access control lists, which needs a platform API; ADR-005 rule 4, 002-CMD-05, `docs/cli.md`, and `docs/security.md` now say that the new file gets the access rules `.vegapunk` gives new files, as the manifest `init` created did, and limit the claim to the permission bits. |
+| 2 | Major | With a file-size limit and the default `SIGXFSZ`, `config` dies by the signal mid-write and leaves a partial temporary file; the original manifest survives. | Accepted as an interrupted command. Ignoring the signal needs `unsafe` or a new dependency, which spec 002 does not justify. The outcome is the one already designed for any kill: the old manifest intact, and a temporary file that the next `config` reports. 002-CMD-08, ADR-005 rule 5, and `docs/cli.md` now state it. With the signal ignored, the write fails normally: `cmd_08_failed_write_removes_the_temporary_file` covers that path. |
+| 3 | Major | When a refusal's temporary file cannot be removed, `LeftBehind` hid the refusal from `project::config`, so the edit by hand was lost; and the promise that rerunning always recovers is false while the temporary file remains. | Fixed. `with_edit` adds the edit also inside `LeftBehind`: `cmd_06_refusals_carry_the_edit` failed first (it did not compile). 002-CMD-08, ADR-005, and `docs/cli.md` now say that rerunning recovers once any temporary file the message named is removed. |
+| 4 | Minor | Setuid, setgid, and sticky bits are dropped; `cmd_05_replaces_atomically` would pass an in-place write. | Documented: Vegapunk keeps the read, write, and execute bits, and the documents now say so. `cmd_05_replaces_atomically` checks that the inode changed. |
+| 5 | Minor | Some failures, such as an invalid path or a failed write, do not say whether the change was made. | Fixed in wording: a failure says the change was made when it was, and one that does not say so changed nothing (002-CMD-08, `docs/cli.md`). |
+| 6 | Minor | Suggestions repeat excluded directories sorted and once, not as given. | Kept, since the command is equivalent; 002-INI-02 and `docs/cli.md` now describe it. |
+| 7 | Minor | The evidence for the clean-up overstated coverage: after the links check moved, the hard-link test no longer creates a temporary file, and a write failure can be caused without a seam. | Fixed. `cmd_08_failed_write_removes_the_temporary_file` makes the write fail with `ulimit -f 0`; `after_cleanup` covers a failed removal; the PC-005 status is corrected; the mutation results are in section 5. |
+| 8 | Minor | The change-order property passed if `apply` always returned `None`; the no-op test did not detect an open for writing; the help test pins `config --help` and each action's usage line, not each action's whole help. | Fixed for the first two: the property checks the excluded paths, and `cmd_03_change_in_effect_opens_nothing_for_writing` runs the no-ops with `.vegapunk` and the manifest read-only. The third is accepted, as the PC-007 status says. |
+| 9 | Nit | `docs/cli.md` omitted that arguments and the current directory come before `init`'s checks; `docs/project.md` said every command recomputes detection. | Fixed in both documents. |
+
+**These fixes were written by the author and have not been re-verified by the reviewer.** `scripts/check --offline` passes with 313 tests on macOS arm64.
