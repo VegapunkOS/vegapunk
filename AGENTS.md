@@ -33,6 +33,7 @@ Instructions for coding agents working on Vegapunk. This file is an entry point.
 | `tests/interview.rs` | Black-box tests of `vegapunk init --interactive` and the suggested exclusions, with answers on standard input |
 | `tests/docs.rs` | Checks that the documents match the code and the binary they describe |
 | `tests/supply_chain.rs` | Dependency checks that `cargo-deny` does not make |
+| `skills/vegapunk/SKILL.md` | The Agent Skill that teaches coding agents to drive Vegapunk in a managed repository. Every command in it must parse (`agt_01_skill_front_matter_and_commands`). |
 | `specs/NNN-slug/` | One increment: `spec.md` (what), `plan.md` (how), `tasks.md`, `review.md` |
 | `docs/` | [Constitution](docs/constitution.md), [architecture](docs/architecture.md), [roadmap](docs/roadmap.md), [security](docs/security.md), [CLI contract](docs/cli.md), [projects and detection](docs/project.md), [ADRs](docs/adr/README.md), [research reports](docs/research/README.md) (inputs, not decisions) |
 

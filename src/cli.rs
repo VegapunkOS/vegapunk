@@ -337,6 +337,100 @@ mod tests {
         (status, text(out), text(err))
     }
 
+    /// The words a POSIX shell makes of `line`, which may use single quotes
+    /// and nothing else of shell syntax; `None` for anything else.
+    fn shell_words(line: &str) -> Option<Vec<String>> {
+        let mut words = Vec::new();
+        let mut word: Option<String> = None;
+        let mut quoted = false;
+        for character in line.chars() {
+            match character {
+                '\'' => {
+                    quoted = !quoted;
+                    word.get_or_insert_with(String::new);
+                }
+                _ if quoted => word.get_or_insert_with(String::new).push(character),
+                ' ' => words.extend(word.take()),
+                '"' | '\\' | '$' | '`' | '|' | '&' | ';' | '<' | '>' | '(' | ')' | '*' | '?'
+                | '[' | ']' | '#' | '~' | '{' | '}' | '!' | '\t' => return None,
+                _ => word.get_or_insert_with(String::new).push(character),
+            }
+        }
+        if quoted {
+            return None;
+        }
+        words.extend(word);
+        Some(words)
+    }
+
+    #[test]
+    fn agt_01_shell_words() {
+        assert_eq!(
+            shell_words("vegapunk init --exclude 'a b' --name=it''s"),
+            Some(
+                ["vegapunk", "init", "--exclude", "a b", "--name=its"]
+                    .map(String::from)
+                    .to_vec()
+            )
+        );
+        assert_eq!(
+            shell_words("vegapunk ''"),
+            Some(vec!["vegapunk".into(), String::new()])
+        );
+        for line in [
+            "vegapunk <dir>",
+            "vegapunk \"a\"",
+            "vegapunk 'open",
+            "a | b",
+            "a $X",
+        ] {
+            assert_eq!(shell_words(line), None, "{line}");
+        }
+    }
+
+    #[test]
+    fn agt_01_skill_front_matter_and_commands() {
+        let skill = include_str!("../skills/vegapunk/SKILL.md");
+        let mut lines = skill.lines();
+        assert_eq!(lines.next(), Some("---"));
+        let front: Vec<&str> = lines.by_ref().take_while(|line| *line != "---").collect();
+        assert!(front.contains(&"name: vegapunk"), "{front:?}");
+        let description = front
+            .iter()
+            .find_map(|line| line.strip_prefix("description: "))
+            .expect("a one-line description");
+        assert!(!description.trim().is_empty());
+        assert!(description.chars().count() <= 1024);
+        assert!(
+            front
+                .iter()
+                .all(|line| line.starts_with("name: ") || line.starts_with("description: ")),
+            "{front:?}"
+        );
+
+        let mut fenced = false;
+        let mut commands = Vec::new();
+        for line in lines.map(str::trim_start) {
+            if line.starts_with("```") {
+                fenced = !fenced;
+            } else if fenced && line.starts_with("vegapunk ") {
+                commands.push(line);
+            }
+        }
+        assert!(!fenced, "a fenced block is not closed");
+        assert!(commands.len() >= 3, "{commands:?}");
+        for line in commands {
+            let words = shell_words(line);
+            assert!(words.is_some(), "shell syntax in {line}");
+            let words = words.unwrap_or_default();
+            assert!(!words.iter().any(|word| word == "--interactive"), "{line}");
+            assert!(
+                command().try_get_matches_from(&words).is_ok(),
+                "the parser refuses {line}"
+            );
+        }
+    }
+
     #[test]
     fn int_01_option_is_parsed() {
         for args in [
