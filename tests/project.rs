@@ -596,7 +596,9 @@ fn ini_03_ambiguous_then_answered() {
          \x20 vegapunk init --layout monorepo\n\
          \x20 vegapunk init --layout single\n\
          Or exclude directories that are not part of the project, such as test fixtures:\n\
-         \x20 vegapunk init --exclude <directory>\n"
+         \x20 vegapunk init --exclude <directory>\n\
+         Or answer one question at a time:\n\
+         \x20 vegapunk init --interactive\n"
     );
     let output = run_in(&dir, &["init", "--layout", "monorepo"]);
     assert_success(&output);
@@ -1109,7 +1111,10 @@ fn s002_ini_02_suggestions_quote_every_option() {
              \x20 vegapunk init --layout monorepo {options}\n\
              \x20 vegapunk init --layout single {options}\n\
              Or exclude directories that are not part of the project, such as test fixtures:\n\
-             \x20 vegapunk init --exclude <directory> {options}\n"
+             \x20 vegapunk init --exclude <directory> {options}\n\
+             By their names, these may be examples or test fixtures: tests/fixtures/app\n\
+             Or answer one question at a time:\n\
+             \x20 vegapunk init --interactive {options}\n"
         )),
         "{stderr}"
     );

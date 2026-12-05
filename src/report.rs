@@ -5,7 +5,10 @@ use std::io::{self, Write};
 
 use serde::Serialize;
 
-use crate::detect::{Component, Detected, Detection, GapKind, Reason, RelPath, is_pattern_marker};
+use crate::detect::{
+    Component, Detected, Detection, GapKind, Reason, RelPath, excludable, is_pattern_marker,
+    suggested,
+};
 use crate::discover::{Category, Finding, GIT, GitHead};
 use crate::error::Error;
 use crate::files::LIMITS;
@@ -119,7 +122,7 @@ pub fn text(report: &Report<'_>) -> String {
         text.push_str("\nComponents: none detected\n");
     } else {
         text.push_str("\nComponents:\n");
-        text.push_str(&rows(&report.detection.components));
+        text.push_str(&rows(&report.detection.components, None));
     }
     text.push('\n');
     text.push_str(&repository(report.findings, report.detection.complete()));
@@ -155,8 +158,10 @@ fn list(paths: &[RelPath]) -> String {
 }
 
 /// One row per technology, with the component's path on its first row.
-/// Columns are aligned by character count.
-fn rows(components: &[Component]) -> String {
+/// Columns are aligned by character count. With `numbers`, each component
+/// whose path is in it gets its position, from 1, in a column before the
+/// path (004-INT-04).
+fn rows(components: &[Component], numbers: Option<&[&str]>) -> String {
     let paths: Vec<String> = components
         .iter()
         .map(|component| show(&component.path))
@@ -174,10 +179,21 @@ fn rows(components: &[Component]) -> String {
         .max()
         .unwrap_or(0)
         + 3;
+    let number_width = numbers.map_or(0, |numbers| numbers.len().to_string().len());
     let mut text = String::new();
     for (component, path) in components.iter().zip(&paths) {
+        let number = numbers.and_then(|numbers| {
+            numbers
+                .iter()
+                .position(|candidate| candidate.as_bytes() == component.path.as_bytes())
+                .map(|index| (index + 1).to_string())
+        });
         for (index, technology) in component.technologies.iter().enumerate() {
             let first = if index == 0 { path.as_str() } else { "" };
+            if numbers.is_some() {
+                let shown = if index == 0 { number.as_deref() } else { None };
+                text.push_str(&format!("  {:>number_width$}", shown.unwrap_or_default()));
+            }
             // Name markers are few, so all are shown; pattern markers such as
             // `*.tf` can be many, so the first is shown with a count.
             let shortened = technology
@@ -528,17 +544,11 @@ struct JsonGap {
     path: String,
 }
 
-/// The diagnostic for a layout `init` cannot decide (001-INI-03), with the
-/// commands that answer it.
+/// Why detection cannot decide the layout, with the components; with
+/// `numbered`, each excludable directory has a number (004-INT-04).
 #[must_use]
-pub fn undecided(
-    detection: &Detection,
-    name: Option<&str>,
-    exclude: &[String],
-    json: bool,
-) -> String {
-    let mut text =
-        String::from("error: cannot tell whether this directory is one project or a monorepo\n");
+pub fn explanation(detection: &Detection, numbered: bool) -> String {
+    let mut text = String::new();
     match detection.layout {
         Detected::Ambiguous(Reason::Incomplete) => {
             text.push_str(
@@ -557,7 +567,25 @@ pub fn undecided(
             "Projects were found in more than one directory, and no workspace file declares them:\n",
         ),
     }
-    text.push_str(&rows(&detection.components));
+    let numbers = numbered.then(|| excludable(&detection.components));
+    text.push_str(&rows(&detection.components, numbers.as_deref()));
+    text
+}
+
+/// The message for an undecided layout (001-INI-03): what was found, the
+/// commands that answer it, the suggested exclusions (004-SUG-02), and the
+/// interview. The commands repeat `--name`, the excluded directories, and
+/// `--json` when given.
+#[must_use]
+pub fn undecided(
+    detection: &Detection,
+    name: Option<&str>,
+    exclude: &[String],
+    json: bool,
+) -> String {
+    let mut text =
+        String::from("error: cannot tell whether this directory is one project or a monorepo\n");
+    text.push_str(&explanation(detection, false));
     let mut options = String::new();
     if let Some(name) = name {
         options.push_str(&format!(" --name={}", shell(name)));
@@ -574,7 +602,41 @@ pub fn undecided(
          Or exclude directories that are not part of the project, such as test fixtures:\n  \
          vegapunk init --exclude <directory>{options}\n"
     ));
+    let suggested = suggested(&detection.components);
+    if !suggested.is_empty() {
+        text.push_str(&format!(
+            "By their names, these may be examples or test fixtures: {}\n",
+            suggested
+                .iter()
+                .map(|path| escape(path))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+    }
+    text.push_str(&format!(
+        "Or answer one question at a time:\n  vegapunk init --interactive{options}\n"
+    ));
     text
+}
+
+/// The `init` command, without `--interactive`, that records these decisions
+/// (004-INT-07), written as the suggested commands are.
+#[must_use]
+pub fn equivalent(layout: Option<Layout>, name: &str, exclude: &[String], json: bool) -> String {
+    let mut command = String::from("vegapunk init");
+    match layout {
+        Some(Layout::Single) => command.push_str(" --layout single"),
+        Some(Layout::Monorepo) => command.push_str(" --layout monorepo"),
+        None => {}
+    }
+    command.push_str(&format!(" --name={}", shell(name)));
+    for path in exclude {
+        command.push_str(&format!(" --exclude={}", shell(path)));
+    }
+    if json {
+        command.push_str(" --json");
+    }
+    command
 }
 
 /// `text` quoted for a POSIX shell. Names and paths have no control
@@ -1393,7 +1455,9 @@ mod tests {
              \x20 vegapunk init --layout monorepo\n\
              \x20 vegapunk init --layout single\n\
              Or exclude directories that are not part of the project, such as test fixtures:\n\
-             \x20 vegapunk init --exclude <directory>\n"
+             \x20 vegapunk init --exclude <directory>\n\
+             Or answer one question at a time:\n\
+             \x20 vegapunk init --interactive\n"
         );
     }
 
@@ -1435,7 +1499,9 @@ mod tests {
                  \x20 vegapunk init --layout monorepo --name='it'\\''s -x' --json\n\
                  \x20 vegapunk init --layout single --name='it'\\''s -x' --json\n\
                  Or exclude directories that are not part of the project, such as test fixtures:\n\
-                 \x20 vegapunk init --exclude <directory> --name='it'\\''s -x' --json\n"
+                 \x20 vegapunk init --exclude <directory> --name='it'\\''s -x' --json\n\
+                 Or answer one question at a time:\n\
+                 \x20 vegapunk init --interactive --name='it'\\''s -x' --json\n"
             ),
             "{message}"
         );
@@ -1451,9 +1517,111 @@ mod tests {
             message.ends_with(&format!(
                 "\x20 vegapunk init --layout single {options}\n\
                  Or exclude directories that are not part of the project, such as test fixtures:\n\
-                 \x20 vegapunk init --exclude <directory> {options}\n"
+                 \x20 vegapunk init --exclude <directory> {options}\n\
+                 Or answer one question at a time:\n\
+                 \x20 vegapunk init --interactive {options}\n"
             )),
             "{message}"
+        );
+    }
+
+    #[test]
+    fn sug_02_message_lists_the_suggestions() {
+        let detection = detect(&[
+            "examples/demo/package.json",
+            "vendor/x/Cargo.toml",
+            "web/package.json",
+        ]);
+        let message = undecided(&detection, None, &[], false);
+        assert!(
+            message.ends_with(
+                "\x20 vegapunk init --exclude <directory>\n\
+                 By their names, these may be examples or test fixtures: examples/demo, vendor/x\n\
+                 Or answer one question at a time:\n\
+                 \x20 vegapunk init --interactive\n"
+            ),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn sug_02_message_ends_with_interactive() {
+        let several = detect(&["a/Cargo.toml", "b/Cargo.toml"]);
+        let declared = detect(&["go.work", "go.mod"]);
+        let incomplete = analyze(&Listing {
+            markers: vec![path("Cargo.toml"), path("web/package.json")],
+            gaps: vec![Gap {
+                kind: GapKind::Unreadable,
+                path: path("secret"),
+            }],
+            ..Listing::default()
+        });
+        for detection in [several, declared, incomplete] {
+            let message = undecided(&detection, Some("it's -x"), &owned(&["-a b"]), true);
+            assert!(!message.contains("By their names"), "{message}");
+            assert!(
+                message.ends_with(
+                    "\nOr answer one question at a time:\n\
+                     \x20 vegapunk init --interactive --name='it'\\''s -x' --exclude='-a b' --json\n"
+                ),
+                "{message}"
+            );
+        }
+    }
+
+    #[test]
+    fn int_04_numbered_explanation() {
+        let detection = detect(&[
+            "pyproject.toml",
+            "examples/demo/package.json",
+            "examples/demo/tsconfig.json",
+            "web/package.json",
+        ]);
+        assert_eq!(
+            explanation(&detection, true),
+            "Projects were found in more than one directory, and no workspace file declares them:\n\
+             \x20    .               Python       pyproject.toml\n\
+             \x20 1  examples/demo   Node.js      examples/demo/package.json\n\
+             \x20                    TypeScript   examples/demo/tsconfig.json\n\
+             \x20 2  web             Node.js      web/package.json\n"
+        );
+        assert_eq!(
+            explanation(&detection, false),
+            "Projects were found in more than one directory, and no workspace file declares them:\n\
+             \x20 .               Python       pyproject.toml\n\
+             \x20 examples/demo   Node.js      examples/demo/package.json\n\
+             \x20                 TypeScript   examples/demo/tsconfig.json\n\
+             \x20 web             Node.js      web/package.json\n"
+        );
+    }
+
+    #[test]
+    fn int_04_numbers_are_right_aligned() {
+        let markers: Vec<String> = (0..10).map(|index| format!("d{index}/go.mod")).collect();
+        let markers: Vec<&str> = markers.iter().map(String::as_str).collect();
+        let text = explanation(&detect(&markers), true);
+        assert!(text.contains("\n\x20  1  d0   Go   d0/go.mod\n"), "{text}");
+        assert!(text.ends_with("\n\x20 10  d9   Go   d9/go.mod\n"), "{text}");
+    }
+
+    #[test]
+    fn int_07_equivalent_command() {
+        assert_eq!(
+            equivalent(
+                Some(Layout::Monorepo),
+                "shop",
+                &owned(&["examples/demo", "x y"]),
+                false
+            ),
+            "vegapunk init --layout monorepo --name='shop' --exclude='examples/demo' --exclude='x y'"
+        );
+        assert_eq!(
+            equivalent(None, "it's", &[], true),
+            "vegapunk init --name='it'\\''s' --json"
+        );
+        assert_eq!(
+            equivalent(Some(Layout::Single), "a", &[], false),
+            "vegapunk init --layout single --name='a'"
         );
     }
 }

@@ -46,6 +46,9 @@ Answer with one of:
   vegapunk init --layout single
 Or exclude directories that are not part of the project, such as test fixtures:
   vegapunk init --exclude <directory>
+By their names, these may be examples or test fixtures: tests/fixtures/legacy
+Or answer one question at a time:
+  vegapunk init --interactive
 
 $ vegapunk init --exclude tests/fixtures
 Created .vegapunk/project.toml

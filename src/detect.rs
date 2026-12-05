@@ -524,6 +524,57 @@ pub fn analyze(listing: &Listing) -> Detection {
     }
 }
 
+/// Directory names that suggest an example, a test fixture, or vendored code,
+/// in lowercase and sorted (004-SUG-01). `docs/project.md` lists them.
+pub const SUGGESTED_NAMES: [&str; 15] = [
+    "__fixtures__",
+    "__tests__",
+    "demo",
+    "demos",
+    "example",
+    "examples",
+    "fixture",
+    "fixtures",
+    "sample",
+    "samples",
+    "test",
+    "testdata",
+    "tests",
+    "third_party",
+    "vendor",
+];
+
+/// The excludable directories: every component directory other than `.`
+/// whose path is valid UTF-8 and follows the exclusion rules (002-CFG-02),
+/// so that it can be given to `--exclude` as it is (004-INT-04). Components
+/// are sorted, so the result is too.
+#[must_use]
+pub fn excludable(components: &[Component]) -> Vec<&str> {
+    components
+        .iter()
+        .filter(|component| !component.path.is_root())
+        .filter_map(|component| std::str::from_utf8(component.path.as_bytes()).ok())
+        .filter(|path| crate::manifest::validate_exclude(path).is_ok())
+        .collect()
+}
+
+/// The suggested exclusions: every excludable directory with a path component
+/// equal to one of [`SUGGESTED_NAMES`], ignoring ASCII case (004-SUG-01).
+/// From the path alone, and sorted.
+#[must_use]
+pub fn suggested(components: &[Component]) -> Vec<&str> {
+    excludable(components)
+        .into_iter()
+        .filter(|path| {
+            path.split('/').any(|part| {
+                SUGGESTED_NAMES
+                    .iter()
+                    .any(|name| part.eq_ignore_ascii_case(name))
+            })
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use proptest::prelude::*;
@@ -554,6 +605,78 @@ mod tests {
 
     fn layout(markers: &[&str]) -> Detected {
         analyze(&listing(markers)).layout
+    }
+
+    fn components(paths: &[&[u8]]) -> Vec<Component> {
+        paths
+            .iter()
+            .map(|bytes| Component {
+                path: RelPath::from_bytes(bytes.to_vec()),
+                technologies: Vec::new(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn sug_01_suggested_by_path_component() {
+        let components = components(&[
+            b".",
+            b"Tests/Fixtures/app",
+            b"examples-extra",
+            b"packages/demo",
+            b"src",
+            b"vendor/lib",
+            b"web/__TESTS__/unit",
+            b"x/test",
+            "\u{130}tests".as_bytes(),
+        ]);
+        assert_eq!(
+            suggested(&components),
+            [
+                "Tests/Fixtures/app",
+                "packages/demo",
+                "vendor/lib",
+                "web/__TESTS__/unit",
+                "x/test"
+            ]
+        );
+    }
+
+    #[test]
+    fn int_04_excludable_directories() {
+        let long = format!("tests/{}", "x".repeat(250));
+        let components = components(&[
+            b".",
+            b"api",
+            b"ex\tamples/demo",
+            b"examples/demo",
+            "tests/a\u{202e}b".as_bytes(),
+            long.as_bytes(),
+            b"tests/\xff",
+            b"web",
+        ]);
+        assert_eq!(excludable(&components), ["api", "examples/demo", "web"]);
+        assert_eq!(suggested(&components), ["examples/demo"]);
+        let shorter = format!("tests/{}", "x".repeat(249));
+        assert_eq!(
+            excludable(&self::components(&[shorter.as_bytes()])),
+            [shorter.as_str()]
+        );
+    }
+
+    #[test]
+    fn sug_01_names_are_sorted_lowercase_and_unique() {
+        assert!(SUGGESTED_NAMES.is_sorted());
+        assert!(
+            SUGGESTED_NAMES
+                .windows(2)
+                .all(|pair| pair.first() != pair.get(1))
+        );
+        assert!(
+            SUGGESTED_NAMES
+                .iter()
+                .all(|name| name.bytes().all(|byte| !byte.is_ascii_uppercase()))
+        );
     }
 
     fn gap(kind: GapKind, at: &str) -> Gap {

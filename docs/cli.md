@@ -62,6 +62,8 @@ Answer with one of:
   vegapunk init --layout single
 Or exclude directories that are not part of the project, such as test fixtures:
   vegapunk init --exclude <directory>
+Or answer one question at a time:
+  vegapunk init --interactive
 ```
 
 The suggested commands repeat `--name`, the excluded directories, sorted and each once, and `--json` when they were given, each value quoted for a POSIX shell. The other reasons are a workspace file with projects in fewer than two directories, and an incomplete detection, which lists its gaps.
