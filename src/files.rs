@@ -125,6 +125,67 @@ pub fn ensure_absent(root: &Path) -> Result<(), Error> {
     }
 }
 
+/// Which directory a path names: its device and inode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Identity {
+    device: u64,
+    inode: u64,
+}
+
+/// The identity of the entry at `root`, without following a symbolic link,
+/// so that a later step can tell whether the directory was moved or replaced
+/// (004-INT-07).
+///
+/// # Errors
+///
+/// [`Error::Io`] if it cannot be read.
+pub fn identity(root: &Path) -> Result<Identity, Error> {
+    fs::symlink_metadata(root)
+        .map(|metadata| Identity {
+            device: metadata.dev(),
+            inode: metadata.ino(),
+        })
+        .map_err(|source| Error::Io {
+            action: "read",
+            path: "the project directory".to_owned(),
+            source,
+        })
+}
+
+/// The streams of an interview: answers in, questions out.
+pub type Streams = (Box<dyn std::io::BufRead>, Box<dyn Write>);
+
+/// Standard input and standard error for an interview, through duplicates
+/// of their descriptors (004-INT-06, ADR-007 rule 2). The standard library
+/// reads a descriptor that is not open for reading as ended input, and
+/// discards writes to one that is not open for writing; these report both.
+/// Opened only when an interview needs them, so that other commands keep
+/// their diagnostics even when no descriptor is left to duplicate.
+///
+/// # Errors
+///
+/// [`Error::Io`] when a descriptor cannot be duplicated.
+pub fn interview_streams() -> Result<Streams, Error> {
+    use std::os::fd::AsFd;
+    let open = |path: &str, source| Error::Io {
+        action: "open",
+        path: path.to_owned(),
+        source,
+    };
+    let input = std::io::stdin()
+        .as_fd()
+        .try_clone_to_owned()
+        .map_err(|source| open("standard input", source))?;
+    let output = std::io::stderr()
+        .as_fd()
+        .try_clone_to_owned()
+        .map_err(|source| open("standard error", source))?;
+    Ok((
+        Box::new(std::io::BufReader::new(fs::File::from(input))),
+        Box::new(fs::File::from(output)),
+    ))
+}
+
 /// What `init` created, so that it can be removed if a later step fails.
 #[must_use = "a created manifest must be kept or undone"]
 #[derive(Debug)]
@@ -390,7 +451,7 @@ pub const LIMITS: Limits = Limits {
 pub const HEAD_BYTES: usize = 1024;
 
 /// Directories that are never entered, besides hidden ones (001-DET-01).
-const SKIPPED: &[&[u8]] = &[
+pub(crate) const SKIPPED: &[&[u8]] = &[
     b"node_modules",
     b"target",
     b"vendor",

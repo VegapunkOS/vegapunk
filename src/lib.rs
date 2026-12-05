@@ -8,6 +8,7 @@ pub mod detect;
 pub mod discover;
 pub mod error;
 pub mod files;
+pub mod interview;
 pub mod manifest;
 pub mod project;
 pub mod report;

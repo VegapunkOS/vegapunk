@@ -189,6 +189,14 @@ Detection never enters an excluded directory. Its entry still counts once agains
 
 Excluding a path that does not exist, that is a file, or that detection already skips, such as `node_modules` or a hidden directory, has no effect and is not an error. The exception is a [listed hidden directory](#what-discovery-examines), such as `.github`, which discovery then does not enter. An excluded directory is never evidence of a finding, such as `docs/adr` for architecture decisions. Exclusion applies to directories only, so a root file such as `Cargo.toml` is read as before even if its name is excluded. A workspace declaration in a root file also still counts: excluding its members can leave the layout undecided, and `vegapunk config set layout` then decides it.
 
+### Suggested exclusions
+
+When the layout is undecided, Vegapunk names the component directories that may be examples, test fixtures, or vendored code: those other than `.` with a path component equal, ignoring the case of ASCII letters, to one of these names:
+
+`__fixtures__`, `__tests__`, `demo`, `demos`, `example`, `examples`, `fixture`, `fixtures`, `sample`, `samples`, `test`, `testdata`, `tests`, `third_party`
+
+The suggestion comes from the path alone: Vegapunk reads nothing to make it, and never applies it. A real package can have such a name, such as `packages/demo`, and a fixture can have any name. Names that detection never enters, such as `vendor`, cannot name a component, so they are not listed. Only directories that `--exclude` accepts as they are can be suggested: a path with a control or bidirectional formatting character, one that is not valid UTF-8, or one longer than 255 characters is shown but never suggested. The message of an undecided layout lists the suggestions, and [`vegapunk init --interactive`](cli.md#vegapunk-init---interactive) numbers them among the directories it offers to exclude.
+
 ### Limits and gaps
 
 - Detection examines at most **100,000** directory entries. Every listed entry counts, hidden and skipped ones included, and so do the entries of a directory that fails partway. The entries of the listed hidden directories do not count: each has its own limit of **1,000** entries ([repository discovery](#what-discovery-examines)). It reads one entry more to learn that a directory goes past the limit. The project's own `.vegapunk` does not count, so `vegapunk project` sees the same budget as the `vegapunk init` that created it. Only that exact name is exempt: on a case-insensitive filesystem, a directory listed as `.Vegapunk` counts as one entry.

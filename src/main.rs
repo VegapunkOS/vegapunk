@@ -6,6 +6,7 @@ fn main() -> std::process::ExitCode {
     vegapunk::cli::run(
         std::env::args_os(),
         std::env::current_dir(),
+        &mut vegapunk::files::interview_streams,
         &mut stdout,
         &mut stderr,
     )

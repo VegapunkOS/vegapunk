@@ -9,6 +9,8 @@ use clap::error::ErrorKind;
 use clap::{Arg, ArgAction, ArgMatches, Command};
 
 use crate::error::{Error, Status};
+use crate::files::Streams;
+use crate::interview::Interview;
 use crate::manifest::{Change, Layout};
 use crate::project::{self, InitOptions};
 use crate::report;
@@ -46,6 +48,12 @@ fn command() -> Command {
                         .action(ArgAction::Append)
                         .value_parser(clap::value_parser!(OsString))
                         .help("Do not detect inside this directory (repeatable)"),
+                )
+                .arg(
+                    Arg::new("interactive")
+                        .long("interactive")
+                        .action(ArgAction::SetTrue)
+                        .help("Ask what detection cannot settle; read the answers from standard input"),
                 )
                 .arg(json()),
         )
@@ -110,12 +118,15 @@ fn json() -> Arg {
 ///
 /// `args` includes the program name, as returned by [`std::env::args_os`].
 /// Requested output goes to `stdout`; diagnostics go to `stderr`.
+/// `interview_streams` opens standard input and standard error for
+/// `init --interactive` only (ADR-007).
 /// `current_dir` is the result of reading the current directory; a failure
 /// matters only to a command that needs it, so `--help` still works in a
 /// deleted directory.
 pub fn run<I, T>(
     args: I,
     current_dir: io::Result<PathBuf>,
+    interview_streams: &mut dyn FnMut() -> Result<Streams, Error>,
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
 ) -> Status
@@ -123,7 +134,7 @@ where
     I: IntoIterator<Item = T>,
     T: Into<OsString> + Clone,
 {
-    match execute(args, current_dir, stdout) {
+    match execute(args, current_dir, interview_streams, stdout) {
         Ok(()) => Status::Success,
         Err(error) => {
             // If standard error cannot be written either, nothing else can
@@ -137,6 +148,7 @@ where
 fn execute<I, T>(
     args: I,
     current_dir: io::Result<PathBuf>,
+    interview_streams: &mut dyn FnMut() -> Result<Streams, Error>,
     stdout: &mut dyn Write,
 ) -> Result<(), Error>
 where
@@ -154,7 +166,7 @@ where
             report::write(stdout, &error.render().to_string())
         }
         Err(error) => Err(Error::Usage(escaped_diagnostic(error, &args))),
-        Ok(matches) => dispatch(&matches, current_dir, stdout),
+        Ok(matches) => dispatch(&matches, current_dir, interview_streams, stdout),
     }
 }
 
@@ -198,6 +210,7 @@ fn escape_arg(arg: &OsStr) -> OsString {
 fn dispatch(
     matches: &ArgMatches,
     current_dir: io::Result<PathBuf>,
+    interview_streams: &mut dyn FnMut() -> Result<Streams, Error>,
     stdout: &mut dyn Write,
 ) -> Result<(), Error> {
     let root = || {
@@ -221,8 +234,18 @@ fn dispatch(
                     .map(|paths| paths.cloned().collect())
                     .unwrap_or_default(),
                 json: arguments.get_flag("json"),
+                interactive: arguments.get_flag("interactive"),
             };
-            project::init(&root()?, &options, stdout)
+            if options.interactive {
+                // Standard input is opened and read only on request
+                // (004-INT-01).
+                let root = root()?;
+                let (mut input, mut output) = interview_streams()?;
+                let mut questions = Interview::new(&mut *input, &mut *output);
+                project::init_interactive(&root, &options, stdout, &mut questions)
+            } else {
+                project::init(&root()?, &options, stdout)
+            }
         }
         Some(("project", arguments)) => project::show(&root()?, arguments.get_flag("json"), stdout),
         Some(("config", arguments)) => {
@@ -302,12 +325,211 @@ mod tests {
         }
     }
 
+    /// For invocations that never open the interview's streams.
+    fn no_streams() -> Result<Streams, Error> {
+        Ok((Box::new(&b""[..]), Box::new(Vec::new())))
+    }
+
+    #[allow(clippy::disallowed_methods)]
+    fn fs_project(root: &std::path::Path) {
+        std::fs::write(root.join("Cargo.toml"), "[package]\n").unwrap();
+    }
+
     fn invoke(args: &[&str]) -> (Status, String, String) {
         let (mut out, mut err) = (Vec::new(), Vec::new());
         let argv = std::iter::once("vegapunk").chain(args.iter().copied());
-        let status = run(argv, Ok(PathBuf::from(".")), &mut out, &mut err);
+        let status = run(
+            argv,
+            Ok(PathBuf::from(".")),
+            &mut no_streams,
+            &mut out,
+            &mut err,
+        );
         let text = |bytes: Vec<u8>| String::from_utf8(bytes).unwrap();
         (status, text(out), text(err))
+    }
+
+    /// The words a POSIX shell makes of `line`, which may use single quotes
+    /// and nothing else of shell syntax; `None` for anything else.
+    fn shell_words(line: &str) -> Option<Vec<String>> {
+        let mut words = Vec::new();
+        let mut word: Option<String> = None;
+        let mut quoted = false;
+        for character in line.chars() {
+            match character {
+                '\'' => {
+                    quoted = !quoted;
+                    word.get_or_insert_with(String::new);
+                }
+                _ if quoted => word.get_or_insert_with(String::new).push(character),
+                ' ' => words.extend(word.take()),
+                '"' | '\\' | '$' | '`' | '|' | '&' | ';' | '<' | '>' | '(' | ')' | '*' | '?'
+                | '[' | ']' | '#' | '~' | '{' | '}' | '!' | '\t' => return None,
+                _ => word.get_or_insert_with(String::new).push(character),
+            }
+        }
+        if quoted {
+            return None;
+        }
+        words.extend(word);
+        Some(words)
+    }
+
+    #[test]
+    fn agt_01_shell_words() {
+        assert_eq!(
+            shell_words("vegapunk init --exclude 'a b' --name=it''s"),
+            Some(
+                ["vegapunk", "init", "--exclude", "a b", "--name=its"]
+                    .map(String::from)
+                    .to_vec()
+            )
+        );
+        assert_eq!(
+            shell_words("vegapunk ''"),
+            Some(vec!["vegapunk".into(), String::new()])
+        );
+        for line in [
+            "vegapunk <dir>",
+            "vegapunk \"a\"",
+            "vegapunk 'open",
+            "a | b",
+            "a $X",
+        ] {
+            assert_eq!(shell_words(line), None, "{line}");
+        }
+    }
+
+    #[test]
+    fn agt_01_skill_front_matter_and_commands() {
+        let skill = include_str!("../skills/vegapunk/SKILL.md");
+        let mut lines = skill.lines();
+        assert_eq!(lines.next(), Some("---"));
+        let front: Vec<&str> = lines.by_ref().take_while(|line| *line != "---").collect();
+        assert!(front.contains(&"name: vegapunk"), "{front:?}");
+        let description = front
+            .iter()
+            .find_map(|line| line.strip_prefix("description: "))
+            .expect("a one-line description");
+        assert!(!description.trim().is_empty());
+        assert!(description.chars().count() <= 1024);
+        // Exactly the two keys, once each, and a description that plain YAML
+        // reads as one string.
+        assert_eq!(front.len(), 2, "{front:?}");
+        assert!(front.iter().any(|line| line.starts_with("description: ")));
+        // A plain YAML scalar that YAML reads as a string, not a flow
+        // collection, an alias, a number, or a boolean.
+        assert!(!description.contains(": ") && !description.contains(" #"));
+        assert!(!description.starts_with([
+            '"', '\'', '&', '*', '!', '|', '>', '%', '@', '`', '[', ']', '{', '}', ',', '#', '-',
+            '?', ':'
+        ]));
+        assert!(description.chars().any(char::is_alphabetic));
+        assert!(description.contains(' '), "a sentence, not a YAML keyword");
+
+        let mut fenced = false;
+        let mut commands = Vec::new();
+        for line in lines.map(str::trim_start) {
+            if line.starts_with("```") {
+                fenced = !fenced;
+            } else if fenced {
+                // A console prompt does not hide an example from the test.
+                let line = line.strip_prefix("$ ").unwrap_or(line);
+                if line.split_whitespace().next() == Some("vegapunk") {
+                    commands.push(line);
+                }
+            }
+        }
+        assert!(!fenced, "a fenced block is not closed");
+        assert!(commands.len() >= 3, "{commands:?}");
+        for line in commands {
+            let words = shell_words(line);
+            assert!(words.is_some(), "shell syntax in {line}");
+            let words = words.unwrap_or_default();
+            assert!(!words.iter().any(|word| word == "--interactive"), "{line}");
+            assert!(
+                command().try_get_matches_from(&words).is_ok(),
+                "the parser refuses {line}"
+            );
+        }
+    }
+
+    #[test]
+    fn int_01_option_is_parsed() {
+        for args in [
+            &["vegapunk", "init", "--interactive"][..],
+            &[
+                "vegapunk",
+                "init",
+                "--interactive",
+                "--name",
+                "x",
+                "--layout",
+                "single",
+                "--exclude",
+                "a",
+                "--json",
+            ],
+        ] {
+            let matches = command().try_get_matches_from(args).unwrap();
+            let init = matches.subcommand_matches("init").unwrap();
+            assert!(init.get_flag("interactive"), "{args:?}");
+        }
+        let matches = command()
+            .try_get_matches_from(["vegapunk", "init"])
+            .unwrap();
+        assert!(
+            !matches
+                .subcommand_matches("init")
+                .unwrap()
+                .get_flag("interactive")
+        );
+    }
+
+    #[test]
+    fn int_01_without_the_option_input_is_not_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut opened = false;
+        let mut streams = || -> Result<Streams, Error> {
+            opened = true;
+            Ok((Box::new(&b""[..]), Box::new(Vec::new())))
+        };
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let status = run(
+            ["vegapunk", "init", "--name", "x"],
+            Ok(dir.path().to_path_buf()),
+            &mut streams,
+            &mut out,
+            &mut err,
+        );
+        assert_eq!(status, Status::Success);
+        assert!(!opened, "init opened standard input without --interactive");
+    }
+
+    #[test]
+    fn int_06_failed_streams_are_runtime_errors() {
+        let dir = tempfile::tempdir().unwrap();
+        fs_project(dir.path());
+        let mut streams = || -> Result<Streams, Error> {
+            Err(Error::Io {
+                action: "open",
+                path: "standard input".to_owned(),
+                source: io::Error::other("too many open files"),
+            })
+        };
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let status = run(
+            ["vegapunk", "init", "--interactive"],
+            Ok(dir.path().to_path_buf()),
+            &mut streams,
+            &mut out,
+            &mut err,
+        );
+        assert_eq!(status, Status::Runtime);
+        assert_eq!(
+            String::from_utf8(err).unwrap(),
+            "error: could not open standard input: too many open files\n"
+        );
     }
 
     #[test]
@@ -332,6 +554,7 @@ mod tests {
         let status = run(
             ["vegapunk", "--help"],
             Ok(PathBuf::from(".")),
+            &mut no_streams,
             &mut Failing(io::ErrorKind::StorageFull),
             &mut err,
         );
@@ -349,6 +572,7 @@ mod tests {
         let status = run(
             ["vegapunk", "--version"],
             Ok(PathBuf::from(".")),
+            &mut no_streams,
             &mut FailsOnFlush,
             &mut err,
         );
@@ -360,7 +584,13 @@ mod tests {
     fn prj_01_missing_current_directory_is_a_runtime_error() {
         let gone = || Err(io::Error::from(io::ErrorKind::NotFound));
         let (mut out, mut err) = (Vec::new(), Vec::new());
-        let status = run(["vegapunk", "project"], gone(), &mut out, &mut err);
+        let status = run(
+            ["vegapunk", "project"],
+            gone(),
+            &mut no_streams,
+            &mut out,
+            &mut err,
+        );
         assert_eq!(status, Status::Runtime);
         assert!(out.is_empty());
         assert!(
@@ -369,7 +599,13 @@ mod tests {
                 .starts_with("error: could not read the current directory:")
         );
         let (mut out, mut err) = (Vec::new(), Vec::new());
-        let status = run(["vegapunk", "--help"], gone(), &mut out, &mut err);
+        let status = run(
+            ["vegapunk", "--help"],
+            gone(),
+            &mut no_streams,
+            &mut out,
+            &mut err,
+        );
         assert_eq!(status, Status::Success);
         assert!(!out.is_empty());
     }
@@ -380,6 +616,7 @@ mod tests {
         let status = run(
             ["vegapunk", "--help"],
             Ok(PathBuf::from(".")),
+            &mut no_streams,
             &mut Failing(io::ErrorKind::BrokenPipe),
             &mut err,
         );
@@ -393,6 +630,7 @@ mod tests {
         let status = run(
             ["vegapunk", "--frobnicate"],
             Ok(PathBuf::from(".")),
+            &mut no_streams,
             &mut out,
             &mut Failing(io::ErrorKind::BrokenPipe),
         );

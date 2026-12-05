@@ -39,6 +39,7 @@ Options:
       --name <NAME>      The project name [default: the directory's name]
       --layout <LAYOUT>  Record the layout instead of detecting it [possible values: single, monorepo]
       --exclude <PATH>   Do not detect inside this directory (repeatable)
+      --interactive      Ask what detection cannot settle; read the answers from standard input
       --json             Print the report as one JSON object
   -h, --help             Print help
 ```
@@ -62,9 +63,11 @@ Answer with one of:
   vegapunk init --layout single
 Or exclude directories that are not part of the project, such as test fixtures:
   vegapunk init --exclude <directory>
+Or answer one question at a time:
+  vegapunk init --interactive
 ```
 
-The suggested commands repeat `--name`, the excluded directories, sorted and each once, and `--json` when they were given, each value quoted for a POSIX shell. The other reasons are a workspace file with projects in fewer than two directories, and an incomplete detection, which lists its gaps.
+The suggested commands repeat `--name`, the excluded directories, sorted and each once, and `--json` when they were given, each value quoted for a POSIX shell. The other reasons are a workspace file with projects in fewer than two directories, and an incomplete detection, which lists its gaps. When some listed directories have names that suggest examples or test fixtures ([suggested exclusions](project.md#suggested-exclusions)), a line after the exclusion command names them, for example `By their names, these may be examples or test fixtures: tests/fixtures/legacy`. It never applies them. The message always ends with the [interview](#vegapunk-init---interactive), `vegapunk init --interactive`, with the same repeated options.
 
 Then `init` creates the directory `.vegapunk` and the file `.vegapunk/project.toml`, and nothing else. It writes the manifest to a temporary file and renames it, so `project.toml` is never partially written, and it flushes the file and both directories to disk before it reports success. It prints `Created .vegapunk/project.toml`, an empty line, and the [text report](#text-report); with `--json`, it prints only the [JSON report](#json-report).
 
@@ -73,6 +76,45 @@ Then `init` creates the directory `.vegapunk` and the file `.vegapunk/project.to
 - If any step fails after `.vegapunk` was created, including writing the report, `init` removes what it created, reports the cause, and exits with code 3. If the removal fails too, the message names what was left. Standard output may already hold part of the report, so check the exit code before using it.
 - If `init` is killed, `.vegapunk` may remain without a manifest, with a temporary file, or with a complete manifest, but never with a partial one. The next `init` refuses and says to remove `.vegapunk`, and `vegapunk project` and `vegapunk config` say the same when `.vegapunk` has no manifest.
 - A reader that closes standard output early is not a failure: the manifest stays, and `init` exits with code 0.
+
+#### `vegapunk init --interactive`
+
+`--interactive` asks, one question at a time, what the options and the files leave open, and records the answers as the equivalent options would ([ADR-007](adr/007-questions-only-when-asked.md)). Without it, `init` never reads standard input and never asks, whether or not it runs in a terminal. Questions and what they show go to standard error, so `--json` still prints only the report on standard output. Answers are read from standard input, one line each, whether or not it is a terminal: a person types them, and a script can pipe them.
+
+Before the first question, `init --interactive` makes the checks of `init`, in the same order and with the same messages and exit codes: the name from `--name`, when given; each `--exclude`; the size of the manifest the options give, named by `--name`, else by the directory's name, or by a one-character name when that name is invalid; that nothing named `.vegapunk` exists; and that the directory can be listed. A directory name that breaks the name rules is not an error here, because the name is asked. Then it asks, each only when needed:
+
+1. **The name,** when `--name` is not given: `Project name [<directory name>]: `. An empty answer takes the directory's name. When that name breaks the [name rules](project.md#keys), the question is `Project name: `, and an answer is required.
+2. **The excluded directories,** when `--layout` is not given, the layout is undecided for any reason but that there are no projects, and some component directory can be given to `--exclude` as it is. The question shows why the layout is undecided, with a number before each such directory, and the numbers of the [suggested exclusions](project.md#suggested-exclusions). The answer is any of the numbers, separated by spaces or tabs, or nothing for none. Detection runs again when any directory was chosen. To exclude a directory that is not listed, such as the parent of several fixtures, use `--exclude`.
+3. **The layout,** when `--layout` is not given and the layout is still undecided for any reason but that there are no projects. Unless the excluded directories were just answered with nothing, it first shows why the layout is undecided, without numbers. The answer is `1` or `single`, or `2` or `monorepo`, the words ignoring the case of ASCII letters.
+
+After the last answer, `init` checks the size of the manifest the decisions give: a manifest larger than 64 KiB stops it with that usage error and no `Same as:` line, so that no printed command records a manifest Vegapunk refuses. Then it prints `Same as: ` and the equivalent command: `vegapunk init`, then `--layout <value>` when a layout was decided, `--name=<name>`, each excluded directory as `--exclude=<path>`, sorted and each once, and `--json` when it was given, quoted as the suggested commands are. Then it checks that the project directory is still the one it started in, without following a symbolic link: a directory moved or replaced while it asked stops it with `error: the project directory was moved or replaced while init was asking, so init created nothing` and exit code 3. Finally it runs as that command, from its first check: the manifest and the report, or the error, are those the command gives in the same tree at that moment. Nothing is created before the last answer, so stopping `init` while it asks, by any means, leaves nothing behind. When no question was needed, there is no `Same as:` line. When detection fails after the excluded directories are answered, the interview ends there, with the equivalent command of the decisions made so far and its error.
+
+In the tree of the example above, with `api/Cargo.toml`, `web/package.json`, and `examples/demo/package.json` in a directory `shop`, and the answers nothing, `2`, and `monorepo`, standard error holds exactly this. Piped answers are not echoed, so each prompt is followed directly by what comes next:
+
+```
+Project name [shop]: Projects were found in more than one directory, and no workspace file declares them:
+  1  api             Rust      api/Cargo.toml
+  2  examples/demo   Node.js   examples/demo/package.json
+  3  web             Node.js   web/package.json
+Which of these directories are not part of the project, such as examples or test fixtures?
+Suggested by their names: 2
+Numbers separated by spaces, or nothing for none: Projects were found in more than one directory, and no workspace file declares them:
+  api   Rust      api/Cargo.toml
+  web   Node.js   web/package.json
+Is this one project or a monorepo?
+  1  single     one project
+  2  monorepo   several projects in one repository
+Answer with a number or a name: Same as: vegapunk init --layout monorepo --name='shop' --exclude='examples/demo'
+```
+
+An answer is the line without its ending, `\n` or `\r\n`, and without surrounding spaces and tabs. After an invalid answer, `init` writes `Invalid answer: <reason>` and a line break, then asks the same question again, without showing the explanation again; with piped answers, the reason follows the prompt on the same line. After a third invalid answer, the error follows the reason. Everything shown that comes from the repository or from an answer is escaped as diagnostics are. `init` stops, creates nothing, and exits with:
+
+- code 2 after a third invalid answer to one question: `error: no valid answer for the layout after 3 attempts`;
+- code 2 when standard input ends before a question is answered: `error: standard input ended with no answer for the project name`;
+- code 2 for an answer longer than 4,096 bytes: `error: an answer is longer than 4,096 bytes`. Its line buffer never holds more than 4,098 bytes, and it stops waiting for a line as soon as the line cannot end within the limit;
+- code 3 when standard input cannot be read, including when it is not open for reading, and when a question, a reason, or the equivalent command cannot be written to standard error, including when it is not open for writing. It then reads no further answer.
+
+An answer that is not valid UTF-8 is invalid. `init` reads standard input in blocks, so it may consume part of what follows its last answer, which is then not left for another reader. Questions sent to `/dev/null` are discarded as asked. A closed standard input or standard error is reopened on `/dev/null` by the Rust runtime when Vegapunk starts, so `<&-` reads as ended input and `2>&-` discards the questions.
 
 ### `vegapunk project`
 
@@ -221,6 +263,8 @@ Components are sorted by path, with `.` first, findings by name within their cat
 
 Vegapunk reads no environment variables. It needs no API keys, tokens, `HOME`, or `PATH`, and it runs with an empty environment.
 
+It reads standard input only for `init --interactive`.
+
 It reads and writes files only inside the current directory, as described in [docs/project.md](project.md) and [docs/security.md](security.md). It opens no network connections and starts no processes.
 
 ## Exit codes
@@ -231,8 +275,8 @@ Decided in [ADR-003](adr/003-exit-code-contract.md). Defined in one place in the
 |---|---|---|---|
 | 0 | Success | The command did what was asked. | Yes |
 | 1 | Negative outcome | The command ran correctly but its result is negative, for example a check failed. | No, reserved |
-| 2 | Usage error | The invocation is invalid. Retrying it unchanged will not help. | Yes: an unknown or invalid argument, an invalid project name given by `--name` or taken from the directory, an invalid excluded directory, a manifest that would be larger than 64 KiB, and a layout `init` cannot decide. |
-| 3 | Runtime error | Vegapunk could not complete the operation. Retrying may help once the cause is fixed. | Yes: an existing `.vegapunk` during `init`; a missing or invalid manifest, an invalid name inside it included; a `.vegapunk` or manifest of the wrong file type; a current directory that cannot be read or listed; a manifest `config` will not replace, because it is not canonical, has other hard links, or has another owner or group; anything at `.vegapunk/project.toml.tmp`; and failed reads or writes, including those after `config` made its change, which the message reports. |
+| 2 | Usage error | The invocation is invalid. Retrying it unchanged will not help. | Yes: an unknown or invalid argument, an invalid project name given by `--name` or taken from the directory, an invalid excluded directory, a manifest that would be larger than 64 KiB, a layout `init` cannot decide, and, for `init --interactive`, a third invalid answer, input that ends before an answer, and an answer longer than 4,096 bytes. |
+| 3 | Runtime error | Vegapunk could not complete the operation. Retrying may help once the cause is fixed. | Yes: an existing `.vegapunk` during `init`; a missing or invalid manifest, an invalid name inside it included; a `.vegapunk` or manifest of the wrong file type; a current directory that cannot be read or listed; a manifest `config` will not replace, because it is not canonical, has other hard links, or has another owner or group; anything at `.vegapunk/project.toml.tmp`; and failed reads or writes, including those after `config` made its change, which the message reports, and, for `init --interactive`, standard input that cannot be read, questions that cannot be written, and a project directory moved or replaced while it asked. |
 | 101 | Panic | A defect in Vegapunk. Never part of normal operation; please report it. | Must never happen |
 
 Codes 4–63 are reserved. A new meaning must be documented here, through an ADR, before any release emits it. Vegapunk exits with no codes other than those listed above.

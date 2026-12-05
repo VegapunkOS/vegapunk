@@ -10,7 +10,7 @@ If this document and the code disagree, the code is right and this document has 
 
 ## 1. Current implementation
 
-Vegapunk is a single Rust binary, `vegapunk`, with three commands ([cli.md](cli.md)). `vegapunk init` makes the current directory a Vegapunk project by creating its manifest, `.vegapunk/project.toml`. `vegapunk project` reads the manifest and reports what Vegapunk detects in the directory: technologies, components, and whether it is a monorepo, and what it discovers about the repository: version control, CI, test configuration, code-quality tools, agent instructions, and documents ([project.md](project.md)). `vegapunk config` changes one decision in the manifest: the layout, or a directory excluded from detection.
+Vegapunk is a single Rust binary, `vegapunk`, with three commands ([cli.md](cli.md)). `vegapunk init` makes the current directory a Vegapunk project by creating its manifest, `.vegapunk/project.toml`. With `--interactive`, it first asks what detection cannot settle: the name, directories to exclude, and the layout. `vegapunk project` reads the manifest and reports what Vegapunk detects in the directory: technologies, components, and whether it is a monorepo, and what it discovers about the repository: version control, CI, test configuration, code-quality tools, agent instructions, and documents ([project.md](project.md)). `vegapunk config` changes one decision in the manifest: the layout, or a directory excluded from detection.
 
 ### Components
 
@@ -19,6 +19,7 @@ The modules follow a logical ports-and-adapters split inside one package (R10): 
 ```
  process arguments ──► src/main.rs ──► cli::run ──► project::{init, show, config}
  current directory     (boundary)        │              │
+ standard input                          │              ├─► interview (questions ──► standard error)
                                          │              ├─► files     (filesystem: walk, read, create)
                                          │              ├─► manifest  (domain: parse, validate, render)
                                          │              ├─► detect    (domain: markers, layout rule)
@@ -30,20 +31,22 @@ The modules follow a logical ports-and-adapters split inside one package (R10): 
 
 | File | Layer | Responsibility |
 |---|---|---|
-| `src/main.rs` | Boundary | Passes the arguments, the current directory, standard output, and standard error to `cli::run`, and converts the returned `Status` into an exit code. Contains no logic. |
+| `src/main.rs` | Boundary | Passes the arguments, the current directory, standard output, standard error, and the function that opens the interview's streams (`files::interview_streams`) to `cli::run`, and converts the returned `Status` into an exit code. Contains no logic. |
 | `src/cli.rs` | Interface | The command-line definition (clap), dispatch, and escaping of arguments in diagnostics. Writes to the writers it receives, so tests can run it in memory. |
 | `src/project.rs` | Application | `init`, `show`, and `config`: coordinate the manifest, detection, the report, and the filesystem. |
 | `src/manifest.rs` | Domain | The manifest: parsing, validation, rendering, and the changes `config` makes. No I/O. |
 | `src/detect.rs` | Domain | The marker table, components, workspace declarations, and the layout rule. No I/O. |
 | `src/discover.rs` | Domain | The discovery markers, the head of `.git/HEAD`, and the repository's findings ([ADR-006](adr/006-discovery-reads-names.md)). No I/O. |
+| `src/interview.rs` | Interface | The interview of `vegapunk init --interactive`: writes questions, reads bounded answers, and parses each one ([ADR-007](adr/007-questions-only-when-asked.md)). Reads and writes only the streams it receives. |
 | `src/report.rs` | Interface | The report as text and JSON, the undecided-layout message, and writing requested output. |
-| `src/files.rs` | Infrastructure | The only module that touches the filesystem: the bounded walk, reading the manifest, creating it, and replacing it safely. |
+| `src/files.rs` | Infrastructure | The only module that touches the filesystem: the bounded walk, reading the manifest, creating it, and replacing it safely. For `init --interactive` only, it also opens standard input and standard error through duplicates of their descriptors, so that their failures are reported ([ADR-007](adr/007-questions-only-when-asked.md)). |
 | `src/text.rs` | Interface | Escaping of untrusted text. |
 | `src/error.rs` | Interface | `Error`, the typed error enum, and `Status`, the only definition of exit codes. |
 | `src/lib.rs` | | Library root. Everything except the process boundary is in the library so tests can call it directly. |
 
 ### Properties
 
+- **Bounded input:** standard input is read only by `vegapunk init --interactive`, in lines of at most 4,096 bytes, at most three answers per question ([ADR-007](adr/007-questions-only-when-asked.md)).
 - **Bounded side effects:** file access only inside the current directory. `vegapunk project` changes nothing; `vegapunk init` creates `.vegapunk/project.toml` and nothing else; `vegapunk config` replaces that file and nothing else ([security.md](security.md#the-managed-repository-boundary)). No network access, no child processes, and no environment variables read.
 - **Deterministic:** the same tree gives the same report and the same manifest bytes, whatever order the filesystem lists entries in. Detection never guesses: when the files do not settle the layout, Vegapunk says so.
 - **No panics on input:** property-based tests run the binary with arbitrary argument vectors, including invalid UTF-8, and with arbitrary manifest bytes.
@@ -57,7 +60,7 @@ The modules follow a logical ports-and-adapters split inside one package (R10): 
 
 ## 2. Architecture decisions
 
-These decisions shape the architecture. ADR-001 to ADR-005 are accepted; ADR-006 is proposed. Under the [ADR lifecycle](adr/README.md#lifecycle), a later proposed ADR may be relied on only by the specification that introduces it, until it is accepted.
+These decisions shape the architecture. ADR-001 to ADR-005 are accepted; ADR-006 and ADR-007 are proposed. Under the [ADR lifecycle](adr/README.md#lifecycle), a later proposed ADR may be relied on only by the specification that introduces it, until it is accepted.
 
 | Decision | Status | Summary |
 |---|---|---|
@@ -67,6 +70,7 @@ These decisions shape the architecture. ADR-001 to ADR-005 are accepted; ADR-006
 | [ADR-004](adr/004-project-manifest.md) | Accepted | `.vegapunk/project.toml`, a schema-versioned TOML manifest, records a project's decisions and only its decisions. Introduced and implemented by Spec 001. |
 | [ADR-005](adr/005-manifest-updates.md) | Accepted | Vegapunk changes a manifest only through an explicit command, and only when the file is canonical. Introduced and implemented by Spec 002; amends ADR-004 rule 6 for schemas not yet released. |
 | [ADR-006](adr/006-discovery-reads-names.md) | Proposed | Detection and discovery learn from names, read a file only when a specification names it and its use, and never run anything; of Git's metadata, only `.git/HEAD` is read. Introduced and implemented by Spec 003. |
+| [ADR-007](adr/007-questions-only-when-asked.md) | Proposed | Vegapunk asks questions only when an option requests it, on standard error, with bounded answers validated as options are; an interview ends by running its equivalent command. Introduced and implemented by Spec 004. |
 
 Decisions not yet made. Each will be settled by the increment that first needs it:
 

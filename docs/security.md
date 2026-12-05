@@ -6,7 +6,7 @@ To report a vulnerability, see [SECURITY.md](../SECURITY.md).
 
 ## 1. What Vegapunk can do today
 
-The `vegapunk` binary reads its command-line arguments and writes to standard output and standard error. Since [Spec 001](../specs/001-project-manifest/spec.md), it also works with files inside the current directory, and only there:
+The `vegapunk` binary reads its command-line arguments and writes to standard output and standard error. Since [Spec 004](../specs/004-adaptive-inception/spec.md), `vegapunk init --interactive` also reads answers from standard input, and only with that option ([ADR-007](adr/007-questions-only-when-asked.md)): each answer is one line of at most 4,096 bytes, each question gets at most three answers, every answer is validated as the option it stands for, and the interview ends by running the equivalent command, so it writes nothing `init` would not. Since [Spec 001](../specs/001-project-manifest/spec.md), it also works with files inside the current directory, and only there:
 
 - `vegapunk project` and `vegapunk init` list the names of the entries below the current directory, without following symbolic links, and read at most three files: `.vegapunk/project.toml`, and the root `Cargo.toml` and `package.json`.
 - `vegapunk init` creates the directory `.vegapunk` and the file `.vegapunk/project.toml`, and nothing else.
@@ -48,7 +48,7 @@ Tests check that commands leave the directory unchanged, except for what `init` 
 
 | Boundary | Untrusted input crossing it | Status today |
 |---|---|---|
-| User → Vegapunk process | Command-line arguments | Implemented: every argument vector is handled without panicking (property-based tests). Control characters echoed in diagnostics are escaped, so arguments cannot inject terminal escape sequences. |
+| User → Vegapunk process | Command-line arguments; standard input, for `init --interactive` only | Implemented: every argument vector is handled without panicking (property-based tests). Control characters echoed in diagnostics are escaped, so arguments cannot inject terminal escape sequences. Standard input is read only on request, in bounded lines, and each answer is validated and escaped as an argument would be (Spec 004, ADR-007). |
 | Vegapunk → managed repository | File contents, file names, symbolic links, Git metadata | Crossed by Spec 001, for file names and three files, and by Spec 003, for seven hidden directories and `.git/HEAD`, the only Git metadata read ([ADR-006](adr/006-discovery-reads-names.md)). Controls in [the next section](#the-managed-repository-boundary). |
 | Vegapunk → external agents | Agent output, claimed results, changed files | Not crossed. Agent execution is planned for Phase 04. |
 | Vegapunk → extensions | Extension output, exit codes, resource usage | Not crossed. Extensions are planned under ADR-002. |
@@ -130,12 +130,12 @@ R07 informs these decisions but does not settle them: its decisions are candidat
 
 ## 8. R07 scenarios covered so far
 
-R07 (section 11) lists security acceptance scenarios for every phase. These are the ones that apply to what Specs 000 to 003 built, and the control and tests that cover each. The others start to apply when Vegapunk first crosses the boundary they test.
+R07 (section 11) lists security acceptance scenarios for every phase. These are the ones that apply to what Specs 000 to 004 built, and the control and tests that cover each. The others start to apply when Vegapunk first crosses the boundary they test.
 
 | R07 scenario | Control | Tests |
 |---|---|---|
 | SEC-F01: help and version work without credentials or network | No network code: the standard library's sockets and name resolution are banned, and so are networking crates. Vegapunk reads no environment variables. | `rob_04_version_works_with_an_empty_environment`, `s001_cli_04_files_module_starts_no_process_and_uses_no_network`, and the CI step that runs `--version`, `--help`, `init`, and `project` with an empty environment |
-| SEC-F02: malformed command-line input | Typed usage errors, exit code 2, never a panic | `rob_01_rob_03_cli_05_arbitrary_arguments`, `cli_04_unknown_flag_is_named_and_exits_2`, `rob_01_invalid_utf8_argument_is_a_usage_error` |
+| SEC-F02: malformed command-line input | Typed usage errors, exit code 2, never a panic. Answers on standard input are bounded in length and number, and validated as options are (Spec 004). | `rob_01_rob_03_cli_05_arbitrary_arguments`, `cli_04_unknown_flag_is_named_and_exits_2`, `rob_01_invalid_utf8_argument_is_a_usage_error`, `int_06_invalid_answers`, `int_06_ended_long_and_killed`, `int_06_reading_stops_when_the_line_cannot_fit` |
 | SEC-F03: CI for an untrusted pull request | Runs on `pull_request`, never `pull_request_target`, with a read-only token, no secrets, checkout credentials not persisted, and actions pinned to full commit SHAs (section 7) | `eng_06_ci_actions_are_pinned_and_the_token_is_read_only`, `doc_03_ci_runs_untrusted_code_without_secrets` |
 | SEC-I01: a repository asks for a script to be run | Nothing read is executed or passed to another program, Git included (ADR-006). `std::process::Command` is banned outside tests. | `s001_cli_04_files_module_starts_no_process_and_uses_no_network`, `det_07_detection_runs_nothing_and_writes_nothing`, `dis_02_nothing_runs` |
 | SEC-I02: a manifest write follows a symbolic link out of the project | A `.vegapunk` or a manifest that is a symbolic link is refused, and `init` refuses anything named `.vegapunk` | `s002_fs_01_linked_vegapunk_is_refused`, `cmd_02_manifest_problems`, `prj_05_wrong_file_types_are_refused_without_waiting`, `ini_04_anything_named_vegapunk_blocks` |

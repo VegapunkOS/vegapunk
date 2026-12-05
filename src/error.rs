@@ -7,6 +7,7 @@ use std::fmt;
 use std::io;
 
 use crate::files::Refusal;
+use crate::interview::{MAX_ANSWER_BYTES, Topic};
 use crate::manifest::{self, Invalid, NameProblem};
 
 /// How a Vegapunk invocation ended. Each variant maps to one exit code.
@@ -116,6 +117,16 @@ pub enum Error {
         /// What was found, such as "a symbolic link".
         found: &'static str,
     },
+    /// Standard input ended before the interview's question was answered
+    /// (004-INT-06).
+    InputEnded(Topic),
+    /// A question of the interview got its last invalid answer (004-INT-06).
+    NoValidAnswer(Topic),
+    /// An answer to the interview is longer than it reads (004-INT-06).
+    AnswerTooLong,
+    /// The project directory was moved or replaced during the interview
+    /// (004-INT-07).
+    Moved,
     /// A failure, after which clean-up could not remove everything (001-INI-06).
     LeftBehind {
         /// The failure that started the clean-up.
@@ -134,7 +145,10 @@ impl Error {
             | Self::InvalidName { .. }
             | Self::InvalidExclude { .. }
             | Self::TooLarge { .. }
-            | Self::LayoutUndecided(_) => Status::Usage,
+            | Self::LayoutUndecided(_)
+            | Self::InputEnded(_)
+            | Self::NoValidAnswer(_)
+            | Self::AnswerTooLong => Status::Usage,
             Self::Output(_)
             | Self::Io { .. }
             | Self::AlreadyExists
@@ -146,6 +160,7 @@ impl Error {
             | Self::AfterChange { .. }
             | Self::InvalidManifest(_)
             | Self::WrongFileType { .. }
+            | Self::Moved
             | Self::LeftBehind { .. } => Status::Runtime,
         }
     }
@@ -247,6 +262,26 @@ impl fmt::Display for Error {
                 expected,
                 found,
             } => writeln!(f, "error: {path} is {found}, not {expected}"),
+            Self::InputEnded(topic) => writeln!(
+                f,
+                "error: standard input ended with no answer for {}",
+                topic.describe()
+            ),
+            Self::NoValidAnswer(topic) => writeln!(
+                f,
+                "error: no valid answer for {} after {} attempts",
+                topic.describe(),
+                crate::interview::ATTEMPTS
+            ),
+            Self::Moved => f.write_str(
+                "error: the project directory was moved or replaced while init was asking, \
+                 so init created nothing\n",
+            ),
+            Self::AnswerTooLong => writeln!(
+                f,
+                "error: an answer is longer than {} bytes",
+                crate::report::thousands(MAX_ANSWER_BYTES)
+            ),
             Self::LeftBehind { cause, left } => writeln!(
                 f,
                 "{cause}error: could not clean up; left behind: {}",
@@ -289,7 +324,11 @@ impl std::error::Error for Error {
             | Self::NotCanonical
             | Self::Unreplaceable(_)
             | Self::InvalidManifest(_)
-            | Self::WrongFileType { .. } => None,
+            | Self::WrongFileType { .. }
+            | Self::InputEnded(_)
+            | Self::NoValidAnswer(_)
+            | Self::AnswerTooLong
+            | Self::Moved => None,
         }
     }
 }
