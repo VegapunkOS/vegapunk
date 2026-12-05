@@ -106,7 +106,7 @@ fn s001_doc_02_readme_and_cli_doc_show_the_real_help() {
     assert_eq!(block_after(&read("README.md"), "$ vegapunk --help\n"), help);
 
     let cli = read("docs/cli.md");
-    for command in ["init", "project"] {
+    for command in ["init", "project", "doctor"] {
         let help = vegapunk(&[command, "--help"]);
         // The command's help without its first line, the description.
         let usage = help.split_once("\n\n").map_or("", |(_, usage)| usage);

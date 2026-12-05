@@ -139,6 +139,63 @@ It fails with exit code 3 when:
 error: invalid manifest .vegapunk/project.toml:1:10: schema 1 is not supported; this version reads schema 0
 ```
 
+### `vegapunk doctor`
+
+```
+Usage: vegapunk doctor [OPTIONS]
+
+Options:
+      --json  Print the report as one JSON object
+  -h, --help  Print help
+```
+
+`doctor` says whether Vegapunk can work with the project in the current directory as it is, and what is worth looking at, with advice for each ([Spec 005](../specs/005-project-doctor/spec.md)). It reads what `vegapunk project` reads, and checks whether anything is at `.vegapunk/project.toml.tmp`, without opening it and only inside a `.vegapunk` that is a directory. It creates, changes, and deletes nothing.
+
+**Exit code 0 certifies three things:** the manifest is valid, the layout is decided, by the manifest or by detection, and no interrupted Vegapunk command left anything behind. A check of one of them that fails is a `problem`, and `doctor` exits with code 1. Every other check is advice: a `warning` never changes the exit code, and neither does `unknown`, used when a check cannot be judged because the manifest is not valid or a detection gap could hide what it looks for. A missing or broken manifest is not an error of the command: it is reported, and the other checks still run, with no excluded directories. `doctor` fails with exit code 3, with the message `vegapunk project` gives, when the manifest cannot be read for another reason, when the project directory cannot be read or listed, and when the report cannot be written; a reader that closes standard output early still gets exit code 0.
+
+The checks, in order:
+
+| Identifier | Title | `ok` | Otherwise |
+|---|---|---|---|
+| `manifest` | Manifest | The manifest is valid. | `problem`: missing, `.vegapunk` without a manifest, invalid, or of the wrong file type, with the first line of the error `vegapunk project` gives and advice for that case. |
+| `manifest_form` | Manifest form | The manifest is in the form Vegapunk writes. | `warning`: `vegapunk config` will refuse to change it and print the edit to make by hand. `unknown` without a valid manifest. |
+| `temporary` | Temporary file | Nothing is at `.vegapunk/project.toml.tmp`. | `problem`: something is, and `vegapunk config` refuses to change the manifest until it is removed. `unknown` when it cannot be checked, for example because `.vegapunk` is not a directory. |
+| `layout` | Layout | The layout is recorded, detection settles it, or there are no projects yet. | `problem`: undecided, with the commands or the edit that decide it, for the manifest's state. |
+| `layout_agreement` | Recorded layout | The recorded layout agrees with detection, or nothing is recorded, or detection does not settle it. | `warning`: the manifest records one layout and detection settles the other. `unknown` without a valid manifest. |
+| `detection` | Detection | Detection is complete. | `warning`: incomplete, with each gap. |
+| `exclusions` | Excluded directories | There are none, or each has an effect. | `warning`: some have no effect, because detection never meets them where excluding them would change anything ([docs/project.md](project.md#excluded-directories)). `unknown` without a valid manifest, or when a detection gap could hide one. |
+| `version_control` | Version control | Version control is found in the project directory. | `warning`: none, or Git's head could not be verified. |
+| `readme` | README | A README is found at the root, in `.github`, or in `docs`. | `warning`: none. |
+| `license` | License | A license file is found at the root. | `warning`: none. |
+| `ci` | CI | CI configuration is found at the places [repository discovery](project.md#ci) knows. | `warning`: none. |
+| `agent_instructions` | Agent instructions | Instructions for coding agents are found. | `warning`: none; the advice names `AGENTS.md`. |
+
+The repository checks report what discovery saw, by name, at the places its tables give; they do not read the files, and they say when an absence is expected, such as a project inside a larger repository, a license stated elsewhere, or CI configured outside the repository. A check that reports an absence is `unknown` instead when a gap could hide what it looks for: a gap from the walk's entry limit hides everything, and any other gap at a directory hides what lies in or below it. Whether a project must have CI, a license, or anything else depends on what it is, which capability profiles will decide. Test configuration, code-quality tools, and other documents are not judged.
+
+The text report starts with `Project:   ` and the name, or `Project:   no valid manifest`, then one row per check: the status, the title, and the message, with the advice indented below. A message shows up to three evidence paths, then a count, as in `(+2 more)`. The last line counts problems, warnings, and unknowns, such as `Result: 1 problem, 2 warnings`, or says `Result: no problems`. In this repository, on its `main` branch:
+
+```
+Project:   vegapunk
+
+Checks:
+  ok        Manifest               valid, schema 0
+  ok        Manifest form          in the form vegapunk writes
+  ok        Temporary file         nothing at .vegapunk/project.toml.tmp
+  ok        Layout                 single, detected from Cargo.toml
+  ok        Recorded layout        no layout is recorded
+  ok        Detection              complete
+  ok        Excluded directories   none
+  ok        Version control        Git, branch main (.git)
+  ok        README                 README (README.md)
+  ok        License                License (LICENSE)
+  ok        CI                     GitHub Actions (.github/workflows/ci.yml)
+  ok        Agent instructions     AGENTS.md (AGENTS.md), Claude Code (CLAUDE.md)
+
+Result: no problems
+```
+
+The JSON report is one object, indented with two spaces, followed by a newline, with every key always present, in this order: `version` (`0`, its own format version, which follows the [compatibility policy](project.md#compatibility)); `project`, an object with `name`, a string or `null` without a valid manifest; `checks`, each `{ "id", "title", "status", "message", "advice", "evidence" }` in the order above, where `status` is `ok`, `warning`, `problem`, or `unknown`, `advice` is an array of lines, empty when there is none, and `evidence` lists every path the check rests on, sorted; and `summary`, with the counts `problems`, `warnings`, and `unknown`. Strings hold the original text: JSON escapes it, and writes DEL, the C1 control characters, and bidirectional formatting characters as `\uXXXX`, so the raw output holds none of them, while the text report escapes them as diagnostics do.
+
 ### `vegapunk config`
 
 ```

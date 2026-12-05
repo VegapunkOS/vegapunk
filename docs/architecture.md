@@ -10,7 +10,7 @@ If this document and the code disagree, the code is right and this document has 
 
 ## 1. Current implementation
 
-Vegapunk is a single Rust binary, `vegapunk`, with three commands ([cli.md](cli.md)). `vegapunk init` makes the current directory a Vegapunk project by creating its manifest, `.vegapunk/project.toml`. With `--interactive`, it first asks what detection cannot settle: the name, directories to exclude, and the layout. `vegapunk project` reads the manifest and reports what Vegapunk detects in the directory: technologies, components, and whether it is a monorepo, and what it discovers about the repository: version control, CI, test configuration, code-quality tools, agent instructions, and documents ([project.md](project.md)). `vegapunk config` changes one decision in the manifest: the layout, or a directory excluded from detection.
+Vegapunk is a single Rust binary, `vegapunk`, with four commands ([cli.md](cli.md)). `vegapunk init` makes the current directory a Vegapunk project by creating its manifest, `.vegapunk/project.toml`. With `--interactive`, it first asks what detection cannot settle: the name, directories to exclude, and the layout. `vegapunk project` reads the manifest and reports what Vegapunk detects in the directory: technologies, components, and whether it is a monorepo, and what it discovers about the repository: version control, CI, test configuration, code-quality tools, agent instructions, and documents ([project.md](project.md)). `vegapunk doctor` says whether Vegapunk can work with the project as it is, and what is worth looking at, with advice for each check. `vegapunk config` changes one decision in the manifest: the layout, or a directory excluded from detection.
 
 ### Components
 
@@ -24,6 +24,7 @@ The modules follow a logical ports-and-adapters split inside one package (R10): 
                                          │              ├─► manifest  (domain: parse, validate, render)
                                          │              ├─► detect    (domain: markers, layout rule)
                                          │              ├─► discover  (domain: repository findings)
+                                         │              ├─► doctor    (domain: the doctor's checks)
                                          │              └─► report    (text and JSON) ──► standard output
                                          ▼
                               error::Status ──► process exit code; diagnostics ──► standard error
@@ -33,7 +34,7 @@ The modules follow a logical ports-and-adapters split inside one package (R10): 
 |---|---|---|
 | `src/main.rs` | Boundary | Passes the arguments, the current directory, standard output, standard error, and the function that opens the interview's streams (`files::interview_streams`) to `cli::run`, and converts the returned `Status` into an exit code. Contains no logic. |
 | `src/cli.rs` | Interface | The command-line definition (clap), dispatch, and escaping of arguments in diagnostics. Writes to the writers it receives, so tests can run it in memory. |
-| `src/project.rs` | Application | `init`, `show`, and `config`: coordinate the manifest, detection, the report, and the filesystem. |
+| `src/project.rs` | Application | `init`, `init_interactive`, `show`, `doctor`, and `config`: coordinate the manifest, detection, the checks, the report, and the filesystem. |
 | `src/manifest.rs` | Domain | The manifest: parsing, validation, rendering, and the changes `config` makes. No I/O. |
 | `src/detect.rs` | Domain | The marker table, components, workspace declarations, and the layout rule. No I/O. |
 | `src/discover.rs` | Domain | The discovery markers, the head of `.git/HEAD`, and the repository's findings ([ADR-006](adr/006-discovery-reads-names.md)). No I/O. |
@@ -48,7 +49,7 @@ The modules follow a logical ports-and-adapters split inside one package (R10): 
 ### Properties
 
 - **Bounded input:** standard input is read only by `vegapunk init --interactive`, in lines of at most 4,096 bytes, at most three answers per question ([ADR-007](adr/007-questions-only-when-asked.md)).
-- **Bounded side effects:** file access only inside the current directory. `vegapunk project` changes nothing; `vegapunk init` creates `.vegapunk/project.toml` and nothing else; `vegapunk config` replaces that file and nothing else ([security.md](security.md#the-managed-repository-boundary)). No network access, no child processes, and no environment variables read.
+- **Bounded side effects:** file access only inside the current directory. `vegapunk project` and `vegapunk doctor` change nothing; `vegapunk init` creates `.vegapunk/project.toml` and nothing else; `vegapunk config` replaces that file and nothing else ([security.md](security.md#the-managed-repository-boundary)). No network access, no child processes, and no environment variables read.
 - **Deterministic:** the same tree gives the same report and the same manifest bytes, whatever order the filesystem lists entries in. Detection never guesses: when the files do not settle the layout, Vegapunk says so.
 - **No panics on input:** property-based tests run the binary with arbitrary argument vectors, including invalid UTF-8, and with arbitrary manifest bytes.
 - **Plain-text output:** clap's color support is disabled, diagnostics are rendered as plain text, and every control character from arguments or the repository is escaped.

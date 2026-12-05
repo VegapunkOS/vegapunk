@@ -24,3 +24,12 @@ This file records the reviews of Spec 005 and, at close-out, the evidence for ea
 | 14 | Minor | PD-004 changes the README's help transcript and the exit-code tests, which were listed in PD-006. | Fixed in the tasks: PD-004 updates them. |
 
 The revised spec and plan were not reviewed again before implementation; the code-review rounds cover them.
+
+## 2. Documentation audit (PD-006, AC-013, AC-014)
+
+The author compared `docs/cli.md`, `docs/project.md`, `docs/security.md`, `docs/architecture.md`, the roadmap, the README, and the Agent Skill with the code and the tests at the documentation commit.
+
+- **Checked by tests.** The list of checks in `docs/cli.md`, identifiers and titles in order (`s005_doc_01_cli_doc_lists_every_check`); `doctor --help` in `docs/cli.md` (`s001_doc_02_readme_and_cli_doc_show_the_real_help`, now covering `doctor`); the README's help and the doctor's transcript on the README's example tree (`s001_doc_02`, `s005_doc_01_readme_shows_the_doctor`); exit code 1 documented as emitted (`doc_08_cli_doc_lists_the_exit_codes_the_code_defines`, now covering `Status::Negative`); the skill's commands, `vegapunk doctor` included (`agt_01_skill_front_matter_and_commands`).
+- **Checked by reading.** What exit code 0 certifies, each check's statuses and the places of the repository checks, the hiding rule for gaps, both report formats, and the failure cases, against `doctor.rs`, `project::doctor`, and `report.rs`; `docs/security.md` section 1 against `files::temporary`.
+- **Found and fixed.** The sample report in `docs/cli.md` shows `Git, branch main`, which is true only on that branch; it now says so. While testing, before this audit: the title column was 21 characters, one short of `Excluded directories`, so it is now as wide as the longest title and three spaces; and the one-exclusion message read "1 excluded, all with an effect", now "1 excluded, with an effect".
+- **Corrected in the spec while testing.** AC-007 now records the layout, because an incomplete detection never settles it (001-DET-04), so its doctor run would otherwise have a layout problem; AC-012's failing write uses `/dev/full` on Linux and a failing writer in a unit test, because a standard output opened read-only discards writes silently, the known limitation of `docs/cli.md`.

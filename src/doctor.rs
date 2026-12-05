@@ -406,12 +406,11 @@ fn exclusions(input: &Input<'_>) -> Check {
         })
         .collect();
     if without.is_empty() {
-        return check(
-            ID,
-            Status::Ok,
-            format!("{} excluded, all with an effect", manifest.exclude.len()),
-            &[],
-        );
+        let message = match manifest.exclude.len() {
+            1 => "1 excluded, with an effect".to_owned(),
+            count => format!("{count} excluded, all with an effect"),
+        };
+        return check(ID, Status::Ok, message, &[]);
     }
     let evidence: Vec<RelPath> = without
         .iter()
@@ -751,6 +750,33 @@ mod tests {
     }
 
     #[test]
+    fn s005_doc_01_cli_doc_lists_every_check() {
+        let doc = include_str!("../docs/cli.md");
+        let section = doc
+            .split_once("\n### `vegapunk doctor`\n")
+            .map(|(_, rest)| {
+                rest.split_once("\n### ")
+                    .map_or(rest, |(section, _)| section)
+            })
+            .unwrap_or_default();
+        let rows: Vec<(String, String)> = section
+            .lines()
+            .filter_map(|line| {
+                let mut cells = line.strip_prefix("| `")?.splitn(2, "` | ");
+                let id = cells.next()?.to_owned();
+                let title = cells.next()?.split(" | ").next()?.to_owned();
+                Some((id, title))
+            })
+            .collect();
+        let code: Vec<(String, String)> = Case::healthy()
+            .checks()
+            .iter()
+            .map(|check| (check.id.to_owned(), check.title.to_owned()))
+            .collect();
+        assert_eq!(rows, code);
+    }
+
+    #[test]
     fn chk_01_order_and_identifiers() {
         let checks = Case::healthy().checks();
         let ids: Vec<(&str, &str)> = checks.iter().map(|check| (check.id, check.title)).collect();
@@ -1047,6 +1073,15 @@ mod tests {
         assert_eq!(
             status_and_message(&all.check("exclusions")),
             (Status::Ok, "2 excluded, all with an effect")
+        );
+        let one = Case {
+            manifest: valid(None, &["a"], true),
+            met: vec![path("a")],
+            ..Case::healthy()
+        };
+        assert_eq!(
+            status_and_message(&one.check("exclusions")),
+            (Status::Ok, "1 excluded, with an effect")
         );
         let some = Case {
             manifest: valid(None, &["a", "missing", "x\"y"], true),

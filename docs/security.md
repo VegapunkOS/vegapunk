@@ -12,6 +12,7 @@ The `vegapunk` binary reads its command-line arguments and writes to standard ou
 - `vegapunk init` creates the directory `.vegapunk` and the file `.vegapunk/project.toml`, and nothing else.
 - Since [Spec 002](../specs/002-project-configuration/spec.md), `vegapunk config` replaces `.vegapunk/project.toml`, and no other file, through a temporary file `.vegapunk/project.toml.tmp` that it creates and renames. It reads the manifest but no other file.
 - Since [Spec 003](../specs/003-repository-discovery/spec.md), `vegapunk project` and `vegapunk init` also list seven hidden directories at fixed paths (`.git`, `.github`, `.github/workflows`, `.circleci`, `.buildkite`, `.cursor`, and `.claude`), and read one more file, `.git/HEAD`, to tell the branch. They report agent instructions, CI configuration, and documents by name, without reading them ([ADR-006](adr/006-discovery-reads-names.md)).
+- Since [Spec 005](../specs/005-project-doctor/spec.md), `vegapunk doctor` reads what `vegapunk project` reads, and checks whether anything is at `.vegapunk/project.toml.tmp`, without opening it, and only when `.vegapunk` is a directory, never through a symbolic link. It changes nothing.
 
 It does not:
 

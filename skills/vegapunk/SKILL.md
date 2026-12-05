@@ -57,6 +57,14 @@ vegapunk project --json
 
 The report has the project's name, its layout and where it comes from, its components, what Vegapunk discovered about the repository (version control, CI, test configuration, code-quality tools, agent instructions, and documents), and whether detection was complete. An empty list proves absence only when `detection.complete` is `true`.
 
+## Check the project
+
+```console
+vegapunk doctor
+```
+
+Exit code 1 means a check is a problem: the manifest is not valid, the layout is undecided, or an interrupted command left `.vegapunk/project.toml.tmp` behind. Each problem comes with advice; show it to the user and follow the parts that are `vegapunk` commands once they agree. Warnings are observations, not requirements: report them, and let the user decide whether they matter for this project.
+
 ## Change a decision later
 
 Each command makes one change and validates it:

@@ -216,6 +216,33 @@ const TITLES: [&str; 12] = [
 ];
 
 #[test]
+fn s005_doc_01_readme_shows_the_doctor() {
+    // The README's example tree (see `s002_doc_01_readme_examples_match_the_binary`).
+    let (_parent, dir) = named_dir("acme");
+    tree(
+        &dir,
+        &[
+            ("package.json", "{\"name\":\"acme\"}\n"),
+            (
+                "tests/fixtures/legacy/Cargo.toml",
+                "[package]\nname = \"legacy\"\nversion = \"0.1.0\"\n",
+            ),
+            (".git/HEAD", "ref: refs/heads/main\n"),
+            (".github/workflows/ci.yml", ""),
+            ("README.md", ""),
+            ("LICENSE", ""),
+        ],
+    );
+    init(&dir, &["--exclude", "tests/fixtures"]);
+    let output = run_in(&dir, &["doctor"]);
+    assert_eq!(output.status.code(), Some(0));
+    let session = format!("```console\n$ vegapunk doctor\n{}```", text(&output.stdout));
+    let readme = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("README.md"))
+        .expect("README.md");
+    assert!(readme.contains(&session), "README.md lacks:\n{session}");
+}
+
+#[test]
 fn dr_01_healthy_project() {
     let (_parent, dir) = healthy();
     let before = snapshot(&dir);
