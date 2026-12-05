@@ -41,6 +41,6 @@ Instructions for coding agents working on Vegapunk. This file is an entry point.
 3. **No new dependency without a justification** in the spec's plan or an ADR. The dependency policy (`deny.toml`) is enforced in CI.
 4. **No `unsafe`, and no `unwrap`, `expect`, `panic!`, `unreachable!`, indexing that can panic, or `process::exit` outside tests.** The lints enforce this.
 5. **Hard-to-reverse decisions need an ADR:** public contracts, file formats, protocols, and trust boundaries. See [docs/adr/README.md](docs/adr/README.md).
-6. **Respect the security rules** in [docs/security.md](docs/security.md). Vegapunk touches files only through `src/files.rs` and only inside the current directory, and it does not use the network or start processes until a specification allows it.
+6. **Respect the security rules** in [docs/security.md](docs/security.md). Vegapunk touches files only through `src/files.rs` and only inside the current directory, and it does not use the network or start processes until a specification allows it. Detection and discovery read only what [ADR-006](docs/adr/006-discovery-reads-names.md) allows.
 7. **Report honestly.** Never claim that unverified or unimplemented work is done. Cite the command and its output as evidence.
 8. **Write everything in English:** code, comments, documentation, and commit messages.

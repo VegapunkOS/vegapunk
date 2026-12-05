@@ -468,12 +468,13 @@ pub fn parse_head(bytes: &[u8]) -> GitHead {
 }
 
 /// Git's rules for a branch name (`git check-ref-format --branch`), within
-/// 1 to 255 bytes (plan D-03).
+/// 1 to 255 bytes, and without any control character, C1 included, which
+/// Git would allow (plan D-03).
 fn valid_branch(name: &str) -> bool {
-    let forbidden = |byte: &u8| *byte < 0x20 || b"\x7f ~^:?*[\\".contains(byte);
+    let forbidden = |character: char| character.is_control() || " ~^:?*[\\".contains(character);
     (1..=255).contains(&name.len())
         && name != "@"
-        && !name.bytes().any(|byte| forbidden(&byte))
+        && !name.chars().any(forbidden)
         && !name.contains("..")
         && !name.contains("@{")
         && !name.starts_with('-')
@@ -807,6 +808,8 @@ mod tests {
             "a\\b",
             "a\u{1b}b",
             "a\u{7f}b",
+            "a\u{9b}b",
+            "a\u{85}b",
             "a\tb",
             "-a",
             "/a",
@@ -1007,6 +1010,87 @@ mod tests {
         assert_eq!(
             summary(&found),
             vec![(VersionControl, GIT, vec![".git".to_owned()])]
+        );
+    }
+
+    /// A pattern as `docs/project.md` writes it.
+    fn notation(pattern: Pattern) -> String {
+        match pattern {
+            Name(name) => name.to_owned(),
+            Extension(extension) => format!("*.{extension}"),
+            Config(stem) => format!("{stem}.<config>"),
+            Stem(stem) => format!("{stem}[.*]"),
+            Prefix(prefix) => format!("{prefix}*"),
+        }
+    }
+
+    type Row = (String, String, String, String, String);
+
+    /// The rows of the discovery tables in `docs/project.md`: category,
+    /// marker, entry type, places, and finding.
+    fn documented_markers() -> BTreeSet<Row> {
+        let document = include_str!("../docs/project.md");
+        let mut rows = BTreeSet::new();
+        let mut in_section = false;
+        let mut category = None;
+        for line in document.lines() {
+            if line.starts_with("## ") {
+                in_section = line == "## Repository discovery";
+                category = None;
+            } else if let Some(heading) = line.strip_prefix("### ") {
+                category = Category::ALL
+                    .into_iter()
+                    .find(|category| in_section && category.label() == heading);
+            } else if let (Some(category), Some(row)) = (category, line.strip_prefix("| `")) {
+                let cells: Vec<&str> = row.trim_end_matches(" |").split(" | ").collect();
+                assert_eq!(cells.len(), 4, "{line}");
+                let cell = |index: usize| cells.get(index).copied().unwrap_or_default().to_owned();
+                for marker in cell(0).split(", ") {
+                    rows.insert((
+                        category.label().to_owned(),
+                        marker.trim_matches('`').to_owned(),
+                        cell(1),
+                        cell(2),
+                        cell(3),
+                    ));
+                }
+            }
+        }
+        rows
+    }
+
+    #[test]
+    fn s003_doc_01_marker_tables_match_docs() {
+        let code: BTreeSet<Row> = MARKERS
+            .iter()
+            .map(|marker| {
+                let entry = match marker.entry {
+                    Entry::File => "file",
+                    Entry::Directory => "directory",
+                };
+                let place = match marker.place {
+                    Place::Anywhere => "anywhere".to_owned(),
+                    Place::In(directories) => directories
+                        .iter()
+                        .map(|directory| format!("`{directory}`"))
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                };
+                (
+                    marker.category.label().to_owned(),
+                    notation(marker.pattern),
+                    entry.to_owned(),
+                    place,
+                    marker.name.to_owned(),
+                )
+            })
+            .collect();
+        assert_eq!(code.len(), MARKERS.len());
+        assert_eq!(code, documented_markers());
+        let configs: Vec<String> = CONFIG_EXTENSIONS.iter().map(|e| format!("`{e}`")).collect();
+        assert!(
+            include_str!("../docs/project.md").contains(&configs.join(", ")),
+            "docs/project.md lists the configuration extensions"
         );
     }
 

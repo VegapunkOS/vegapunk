@@ -651,6 +651,13 @@ fn s002_doc_01_readme_examples_match_the_binary() {
         "[package]\nname = \"legacy\"\nversion = \"0.1.0\"\n",
     )
     .expect("Cargo.toml");
+    // Spec 003: a Git repository with CI and two documents.
+    fs::create_dir_all(dir.join(".git")).expect(".git");
+    fs::write(dir.join(".git/HEAD"), "ref: refs/heads/main\n").expect("HEAD");
+    fs::create_dir_all(dir.join(".github/workflows")).expect(".github/workflows");
+    for file in [".github/workflows/ci.yml", "README.md", "LICENSE"] {
+        fs::write(dir.join(file), "").expect(file);
+    }
     let text = |bytes: Vec<u8>| String::from_utf8(bytes).expect("UTF-8 output");
     let readme = read("README.md");
 

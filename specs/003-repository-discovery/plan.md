@@ -69,7 +69,7 @@ pub head: HeadFile,                      // NotRead, Unusable, or Read(Vec<u8>)
 `discover::parse_head(bytes: &[u8]) -> GitHead`, with `GitHead::{Branch(String), Detached, Unknown, File}`:
 
 1. Strip one final `\n`, if present. Any other `\n` or `\r` left makes the head unknown.
-2. `ref: refs/heads/` followed by a valid branch name: `Branch`. A valid branch name is 1 to 255 bytes of UTF-8 and follows Git's rules for reference names (`git check-ref-format --branch`): no byte below `0x20`, no `0x7F`, no space, `~`, `^`, `:`, `?`, `*`, `[`, or `\`; no `..` and no `@{`; it does not start with `-` or `/`, does not end with `/`, `.`, or `.lock`, and has no empty component and no component that starts with `.` or ends with `.lock`; and it is not `@`.
+2. `ref: refs/heads/` followed by a valid branch name: `Branch`. A valid branch name is 1 to 255 bytes of UTF-8 and follows Git's rules for reference names (`git check-ref-format --branch`), with one more: no control character at all, C1 included, which Git allows. So: no control character, no space, `~`, `^`, `:`, `?`, `*`, `[`, or `\`; no `..` and no `@{`; it does not start with `-` or `/`, does not end with `/`, `.`, or `.lock`, and has no empty component and no component that starts with `.` or ends with `.lock`; and it is not `@`.
 3. Exactly 40 or 64 bytes, each in `0-9a-f`: `Detached`.
 4. Anything else: `Unknown`. Nothing of the content is kept.
 
@@ -110,7 +110,7 @@ Repository:
 
 JSON: `JsonRepository` with the six arrays in order, between `components` and `detection`. A finding is `{ "name", "evidence" }`, plus `head` for version control: `{ "state", "branch" }` for Git, with `state` one of `branch`, `detached`, `unknown`, and `file`, and `null` for the others. Field order is key order.
 
-`text::escape` also escapes U+061C, U+200E, U+200F, U+202A to U+202E, and U+2066 to U+2069 as `\u{…}`, like control characters. It is the one escaping function for text output, so every report and diagnostic gains this (003-REP-03). The JSON report writes the same characters as `\uXXXX` escapes after serialization: they can only appear inside strings, so a parser reads the same values.
+`text::escape` also escapes U+061C, U+200E, U+200F, U+202A to U+202E, and U+2066 to U+2069 as `\u{…}`, like control characters. It is the one escaping function for text output, so every report and diagnostic gains this (003-REP-03). The JSON report writes the same characters, DEL, and the C1 control characters as `\uXXXX` escapes after serialization, since `serde_json` escapes only the other control characters: they can only appear inside strings, so a parser reads the same values.
 
 ### D-07 · Documentation and its test
 

@@ -140,16 +140,16 @@ pub const LISTED_HIDDEN: [&str; 7];
 
 ### Task 6 · RD-006 · Documentation
 
-- **Status:** Not started
+- **Status:** Done. `s003_doc_01_marker_tables_match_docs` failed before the section existed. The README's example now runs in a repository with Git, CI, and two documents, and `s002_doc_01_readme_examples_match_the_binary` builds the same tree. The audit (review section 2) found two defects, fixed test first: C1 control characters in branch names and in the JSON report, and the wording of incomplete detection.
 - **Depends on:** RD-005
 - **Size:** M
 - **Covers:** 003-DOC-01, AC-014 (D-07)
 - **Deliverables:** `docs/project.md` (section "Repository discovery"), `docs/cli.md`, `docs/security.md`, `docs/architecture.md`, `AGENTS.md`, `docs/roadmap.md`, `README.md`; the docs-table test in `src/discover.rs`; `tests/docs.rs` as needed.
 
-- [ ] **Step 1: Write the failing test:** `s003_doc_01_marker_tables_match_docs`.
-- [ ] **Step 2: Write** the documents; the README transcript and its test follow the new report.
-- [ ] **Step 3: Audit** `docs/cli.md`, `docs/security.md`, and ADR-006 against the code and the tests, and record it in review.md.
-- [ ] **Step 4: Run** `scripts/check`. **Commit:** `Document repository discovery`.
+- [x] **Step 1: Write the failing test:** `s003_doc_01_marker_tables_match_docs`.
+- [x] **Step 2: Write** the documents; the README transcript and its test follow the new report.
+- [x] **Step 3: Audit** `docs/cli.md`, `docs/security.md`, and ADR-006 against the code and the tests, and record it in review.md.
+- [x] **Step 4: Run** `scripts/check`. **Commit:** `Document repository discovery`.
 
 **Done when:** the docs tests pass and the audit is recorded.
 

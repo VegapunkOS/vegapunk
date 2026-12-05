@@ -31,3 +31,25 @@ The reviewer read the spec, the plan, Specs 001 and 002, the security, project, 
 | 14 | Minor | Reading Git metadata crosses a boundary the security baseline listed as closed, which AGENTS.md says needs an ADR. | Fixed. [ADR-006](../../docs/adr/006-discovery-reads-names.md) records what detection and discovery may read and run, for this and later specs. Decided under the maintainer's delegation; the maintainer ratifies it by merging. |
 
 The reviewer had no questions for the maintainer.
+
+## 2. Documentation audit (RD-006, AC-014)
+
+The author compared each statement of ADR-006, `docs/cli.md`, `docs/security.md`, and the new sections of `docs/project.md` with the code and the tests. The marker tables are checked by `s003_doc_01_marker_tables_match_docs`, both ways, and the configuration extensions by the same test; the tests cited in `docs/security.md`, section 8, by `doc_03_security_baseline_cites_tests_that_exist`.
+
+| Document | Statement | Evidence |
+|---|---|---|
+| ADR-006 rules 2 and 4 | Detection and discovery read only the root `Cargo.toml` and `package.json` and `.git/HEAD`; a `.git` file is never read | `files::walk` opens files only through `read_root_file`, for those two names at the root, and `read_head`, for `HEAD` in `.git`; `vcs_02_head_cases` (the path in a `.git` file never appears) |
+| ADR-006 rule 3 | Nothing runs | The lint on `std::process::Command`, `s001_cli_04_files_module_starts_no_process_and_uses_no_network`, `dis_02_nothing_runs` |
+| ADR-006 rule 6 | A value from a file is shown only when it matches a strict grammar | `parse_head`; `vcs_02_branch_names`, `vcs_02_head_contents`, `vcs_02_head_cases` |
+| ADR-006 rule 7 | Hidden directories at fixed paths, with a limit of their own | `enter`, `LISTED_HIDDEN`, `Limits::hidden_entries`; `dis_05_*` |
+| `docs/cli.md`, text report | Rows, shortening after three paths, Git's four names, `Not found:` and its note, `nothing found`, the 1,000-entry gap line | `rep_01_*`, `rep_02_discovery_gap_text`, `dis_01_full_repository`, `s003_det_01_discovery_gap`, `dis_05_budget` |
+| `docs/cli.md`, JSON report | Key order, `head`, what an empty array proves, escapes | `rep_02_json_repository_shape`, `rep_03_json_*`, `rep_03_hostile_names` |
+| `docs/security.md` | What Vegapunk reads and lists, its limits, the hard-link check, the escapes, and the R07 rows | The tests above; `vcs_02_read_head`; `det_05_limits_match_the_documentation` |
+| `docs/project.md` | Places, entry types, case folding, notation, the head, discovery gaps, what an empty category proves | `dis_03_*`, `dis_04_*`, `vcs_*`, `s003_det_01_*` |
+
+The audit found two defects, both fixed:
+
+1. **C1 control characters.** The documents said a valid branch name has no control character, but the grammar rejected only ASCII control characters, and `serde_json` writes DEL and the C1 control characters (U+0080 to U+009F) raw, so a file name could put U+009B, which some terminals read as the start of an escape sequence, into the JSON report. Fixed test first: the branch grammar rejects every control character (`vcs_02_branch_names` gained `\u{9b}` and `\u{85}`, red first), and the JSON report writes DEL, C1, and bidirectional characters as `\uXXXX` (`rep_03_json_escapes_delete_and_c1_controls`, red first). 003-REP-03, plan D-03 and D-06, and `docs/cli.md` say so.
+2. **Incomplete detection.** `docs/project.md` said detection is incomplete only when something could hide a project marker or a declaration. It now lists discovery gaps too.
+
+This audit was done by the author; it is not an independent review.

@@ -152,7 +152,7 @@ Running the same command again is always safe: it makes at most the one change a
 
 ## Reports
 
-Both commands print the same report. Detection is described in [docs/project.md](project.md#detection).
+Both commands print the same report. Detection is described in [docs/project.md](project.md#detection), and repository discovery in [docs/project.md](project.md#repository-discovery).
 
 ### Text report
 
@@ -169,13 +169,22 @@ Components:
   infra          Terraform    infra/main.tf (+3 more)
   services/api   Rust         services/api/Cargo.toml
 
+Repository:
+  Version control      Git, branch main   .git
+  CI                   GitHub Actions     .github/workflows/ci.yml, .github/workflows/release.yml
+  Code quality         ESLint             apps/web/eslint.config.js
+  Documents            License            LICENSE
+                       README             README.md
+  Not found:           test configuration, agent instructions
+
 Detection: complete
 ```
 
 - **Layout** is one of: a layout `recorded in .vegapunk/project.toml`; a layout `detected from` its evidence; `undecided: no projects found yet, nothing to decide`; or `undecided:` with the reason, followed by the `vegapunk config` commands that decide it.
 - **Excluded** lists the excluded directories, each in double quotes with `"` and `\` escaped, when there are any.
 - **Components** lists each component with its technologies and the files that prove them. Files matched by a pattern, such as `*.tf`, are shortened to the first with the count of the others. Without markers, the line reads `Components: none detected`.
-- **Detection** is `complete`, or `incomplete` followed by one line per gap: `stopped at 100,000 entries in: <directory>`, `could not read: <path>`, `too large to read: <file>`, or `could not parse: <file>`.
+- **Repository** lists the findings of [repository discovery](project.md#repository-discovery): one row per finding, with its category on the first row of each category, its name, and its evidence. Evidence shows up to three paths; with more, the first three and `(+N more)`. Git's name says its head: `Git, branch <name>`, `Git, detached HEAD`, `Git, head unknown`, or `Git, .git is a file`. A last `Not found:` row lists the categories without findings, followed by `(detection is incomplete)` when detection is incomplete, because a gap may hide markers. With no finding at all, the section is the line `Repository: nothing found`, with the same note when detection is incomplete.
+- **Detection** is `complete`, or `incomplete` followed by one line per gap: `stopped at 100,000 entries in: <directory>`, `stopped at 1,000 entries in: <directory>` for a listed hidden directory, `could not read: <path>`, `too large to read: <file>`, or `could not parse: <file>`.
 
 ### JSON report
 
@@ -192,16 +201,18 @@ One JSON object, indented with two spaces, followed by a newline. Every key is a
 | `layout.evidence` | The files that prove a detected layout: the workspace declarations of a monorepo, or the project markers of a single project. Empty for a decision. |
 | `layout.undecided` | `null` when there is a layout. Otherwise `"no_projects"`, `"several_projects"`, `"declared_without_projects"`, or `"incomplete"`. |
 | `components` | Each component as `{ "path", "technologies": [{ "name", "evidence": [...] }] }`. |
+| `repository.version_control` | Each finding as `{ "name", "evidence": [...], "head" }`. `head` is `{ "state", "branch" }` for Git, where `state` is `"branch"`, `"detached"`, `"unknown"`, or `"file"`, and `branch` is the branch name or `null`; it is `null` for the others. |
+| `repository.ci`, `repository.test_configuration`, `repository.code_quality`, `repository.agent_instructions`, `repository.documents` | Each finding as `{ "name", "evidence": [...] }`, with every path of its evidence. An empty array means that no evidence was observed; it proves absence only when `detection.complete` is `true`. |
 | `detection.excluded` | The excluded directories, sorted; `[]` when there are none. |
 | `detection.complete` | `true` exactly when `detection.gaps` is empty. |
 | `detection.gaps` | Each gap as `{ "kind", "path" }`, where `kind` is `"entry_limit"`, `"unreadable"`, `"too_large"`, or `"unparsable"`. |
 
-Components are sorted by path, with `.` first, and every other list is sorted too, so the same tree always gives the same report. Paths are relative to the current directory and use `/`. Names that are not valid UTF-8 are shown with U+FFFD.
+Components are sorted by path, with `.` first, findings by name within their category, and every other list is sorted too, so the same tree always gives the same report. Paths are relative to the current directory and use `/`. Names that are not valid UTF-8 are shown with U+FFFD. DEL, the C1 control characters, and Unicode bidirectional formatting characters are written as `\uXXXX` escapes, so the raw output never holds them.
 
 ## Output
 
 - Requested output (help, version, reports) goes to standard output. Diagnostics go to standard error. `--json` changes standard output only; diagnostics stay plain text.
-- Output never contains ANSI escape sequences, whatever the terminal or environment variables such as `CLICOLOR_FORCE`. Control characters from arguments or from the repository, newline and tab included, are shown escaped in text, for example `\n` or `\u{1b}`, so an argument such as `"$(printf -- '--help=\nerror: forged')"` cannot add a line to a diagnostic. JSON escapes them as JSON requires.
+- Output never contains ANSI escape sequences, whatever the terminal or environment variables such as `CLICOLOR_FORCE`. Control characters from arguments or from the repository, newline and tab included, are shown escaped in text, for example `\n` or `\u{1b}`, so an argument such as `"$(printf -- '--help=\nerror: forged')"` cannot add a line to a diagnostic. Unicode bidirectional formatting characters, such as U+202E, are escaped the same way, so a name cannot reorder what a terminal shows. JSON escapes control characters as JSON requires, and writes DEL, the C1 control characters, and bidirectional formatting characters as `\uXXXX` too, so the raw output holds none of them.
 - If the reader closes standard output early, for example `vegapunk --help | head -1`, Vegapunk stops writing and exits with code 0 without printing anything.
 - If writing to standard output fails for any other reason, such as a full disk, Vegapunk prints `error: could not write output: <cause>` to standard error and exits with code 3. `init` then removes what it created; `config` keeps its change and says so.
 - **Known limitation:** if standard output is not open for writing, because it is closed (`vegapunk --help >&-`) or opened read-only (`vegapunk --help 1</dev/null`), the output is lost and Vegapunk exits with 0 without a message. The Rust standard library treats a closed standard output as a discarded stream. For `init`, the manifest is still created.

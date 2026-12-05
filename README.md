@@ -4,7 +4,7 @@
 
 [![CI](https://github.com/VegapunkOS/vegapunk/actions/workflows/ci.yml/badge.svg)](https://github.com/VegapunkOS/vegapunk/actions/workflows/ci.yml)
 
-> **Status: pre-alpha.** Today the `vegapunk` binary records a project, detects its technologies and layout, and changes the decisions it records, on top of the engineering rules the rest will be built on. The capabilities in [What Vegapunk is](#what-vegapunk-is) are the goal, not yet the product. Nothing has been released, and commands and the manifest format may still change. See the [roadmap](docs/roadmap.md).
+> **Status: pre-alpha.** Today the `vegapunk` binary records a project, detects its technologies and layout, discovers what the repository has around its code, and changes the decisions it records, on top of the engineering rules the rest will be built on. The capabilities in [What Vegapunk is](#what-vegapunk-is) are the goal, not yet the product. Nothing has been released, and commands and the manifest format may still change. See the [roadmap](docs/roadmap.md).
 
 ## What Vegapunk is
 
@@ -30,10 +30,10 @@ It runs locally, requires no specific model, agent, language, framework, or trac
 | Command | What it does |
 |---|---|
 | `vegapunk init` | Records the project in `.vegapunk/project.toml` and shows what Vegapunk detects |
-| `vegapunk project` | Shows the project again; `--json` prints it as one JSON object for tools and agents |
+| `vegapunk project` | Shows the project and its repository again; `--json` prints it as one JSON object for tools and agents |
 | `vegapunk config` | Changes a recorded decision: the layout, or the directories detection skips |
 
-Vegapunk detects about 30 technologies, and whether a repository is one project or a monorepo, from file names and workspace declarations. When the files do not settle a question, it never guesses: it writes nothing and prints the exact commands that answer it.
+Vegapunk detects about 30 technologies, and whether a repository is one project or a monorepo, from file names and workspace declarations. It also discovers what the repository has around its code: version control and the current branch, CI, test configuration, code-quality tools, instructions for coding agents, and documents such as the README, the license, and architecture decision records. When the files do not settle a question, it never guesses: it writes nothing and prints the exact commands that answer it.
 
 ```console
 $ vegapunk init
@@ -58,7 +58,12 @@ Excluded:  "tests/fixtures"
 Components:
   .   Node.js   package.json
 
-Repository: nothing found
+Repository:
+  Version control      Git, branch main   .git
+  CI                   GitHub Actions     .github/workflows/ci.yml
+  Documents            License            LICENSE
+                       README             README.md
+  Not found:           test configuration, code quality, agent instructions
 
 Detection: complete
 ```
@@ -89,6 +94,7 @@ No change: layout is already "single"
 
 - **It stays in the current directory.** It reads and writes nothing outside it, and never follows a symbolic link out of it.
 - **It runs nothing.** It never executes code from your repository, Git included, opens no network connection, and reads no credentials.
+- **It reads names, not contents.** Besides its own manifest, it reads only the root `Cargo.toml` and `package.json`, for workspaces, and `.git/HEAD`, for the branch. Agent instructions, CI configuration, documents, and Git's configuration are never read ([ADR-006](docs/adr/006-discovery-reads-names.md)).
 - **It writes one file.** `init` creates `.vegapunk/project.toml`, and `config` replaces that file and no other, both through a temporary file and an atomic rename.
 - **It never overwrites your edits.** If you edited the manifest by hand, `config` changes nothing and shows the edit to make yourself.
 - **It is deterministic.** The same files always give the same report and the same manifest bytes.
@@ -147,7 +153,7 @@ Built in small increments, each one a specification with its evidence:
 | 001 | Foundation: CLI, quality gates, security baseline, decision records | Done |
 | 002 | Project Manifest, with technology and layout detection | Done |
 | 003 | Project Configuration: excluded directories and `vegapunk config` | Done |
-| 004 | Repository Discovery | Next |
+| 004 | Repository Discovery: version control, CI, tooling, agent instructions, and documents | In progress |
 | 005–006 | Adaptive Project Inception, Project Doctor | Planned for v0.1 |
 
 Engineering standards, specifications and tasks, agent execution, and independent verification follow. The [roadmap](docs/roadmap.md) has every phase and the open research.

@@ -373,19 +373,23 @@ pub fn json(report: &Report<'_>) -> String {
     };
     // Serializing these types cannot fail: every key is a string and every
     // value a string, number, boolean, or null.
-    serde_json::to_string_pretty(&document)
-        .map_or_else(|_| String::new(), |json| escape_bidirectional(&json) + "\n")
+    serde_json::to_string_pretty(&document).map_or_else(
+        |_| String::new(),
+        |json| escape_raw_characters(&json) + "\n",
+    )
 }
 
-/// Writes every bidirectional formatting character as a JSON `\uXXXX`
-/// escape, so that the raw report cannot reorder what a terminal shows
-/// (003-REP-03). The value a parser reads is the same: such a character can
-/// only appear inside a string, and every one of them is in the Basic
-/// Multilingual Plane. `serde_json` already escapes control characters.
-fn escape_bidirectional(json: &str) -> String {
+/// Writes DEL, the C1 control characters, and every bidirectional
+/// formatting character as JSON `\uXXXX` escapes, so that the raw report
+/// cannot inject terminal sequences or reorder what a terminal shows
+/// (003-REP-03). `serde_json` escapes the other control characters inside
+/// strings, so a newline left in the output is the indentation's. The value
+/// a parser reads is the same: these characters can only appear inside a
+/// string, and all of them are in the Basic Multilingual Plane.
+fn escape_raw_characters(json: &str) -> String {
     let mut escaped = String::with_capacity(json.len());
     for character in json.chars() {
-        if crate::text::needs_escape(character) && !character.is_control() {
+        if crate::text::needs_escape(character) && character != '\n' {
             escaped.push_str(&format!("\\u{:04x}", u32::from(character)));
         } else {
             escaped.push(character);
@@ -806,6 +810,24 @@ mod tests {
             ".github/workflows/a\u{202e}b.yml"
         );
         assert_eq!(at(&value, "/project/name"), "acme\u{2066}");
+    }
+
+    #[test]
+    fn rep_03_json_escapes_delete_and_c1_controls() {
+        let detection = detect(&[]);
+        let name = ".github/workflows/a\u{7f}b\u{9b}c\u{85}d.yml";
+        let findings = [finding(Category::Ci, "GitHub Actions", &[name])];
+        let shown = json(&Report {
+            findings: &findings,
+            ..report("acme", None, &detection)
+        });
+        assert!(
+            !shown.chars().any(|c| c.is_control() && c != '\n'),
+            "{shown:?}"
+        );
+        assert!(shown.contains("a\\u007fb\\u009bc\\u0085d.yml"), "{shown}");
+        let value: serde_json::Value = serde_json::from_str(&shown).unwrap();
+        assert_eq!(at(&value, "/repository/ci/0/evidence/0"), name);
     }
 
     #[test]
