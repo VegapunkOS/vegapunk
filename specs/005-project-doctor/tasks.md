@@ -1,0 +1,154 @@
+# Spec 005 — Tasks
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement these tasks one at a time. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** `vegapunk doctor [--json]` judges the manifest, the layout, detection, the excluded directories, and the repository basics, with advice for each gap, and exits with code 1 when any check is a problem.
+
+**Architecture:** a new module `doctor` with no I/O turns the manifest's state, detection, discovery's findings, the met exclusions, and the temporary file's presence into twelve checks. `files::walk` records the excluded directories it meets; `report` renders the checks; `project::doctor` reads what it can and never fails on a bad manifest; `cli` maps a problem to exit code 1.
+
+**Tech stack:** as in Spec 001. No new dependency.
+
+**Spec:** [spec.md](spec.md) (what) and [plan.md](plan.md) (how). Read both before any task. Plan decisions are cited as D-NN.
+
+Each task is one reviewable change. A task is done only when its **Done when** conditions are verified, not when its files exist. **Status** records the verified state; evidence goes in [review.md](review.md). **Sizes:** `S` is up to half a session, `M` about one session.
+
+## Global constraints
+
+- Every constraint of [Spec 001's tasks](../001-project-manifest/tasks.md#global-constraints) still applies: `scripts/check` after every task, the lints, no environment variables, network, or child processes in Vegapunk itself, fixtures built in code.
+- Test names start with the requirement ID: `dr_02_...` for 005-DR-02, `chk_03_...`, `rpt_01_...`, `s005_det_01_...`, and `s005_doc_01_...`.
+- Every child process in a test has a timeout; special files that could block are used under a timeout.
+- Each task updates the documents its change touches, so that `scripts/check` passes after it; PD-006 writes the rest and audits all of it.
+- Local commits and pushes to the goal's branch are authorized (2026-12-05); never merge without the maintainer.
+
+## Review focus
+
+Inputs the spec implies but no acceptance criterion names. Each has a test in the task listed.
+
+1. A `.vegapunk` that is a regular file: `manifest` is a problem with the message `vegapunk project` gives (PD-004 `dr_02_vegapunk_as_a_file`).
+2. A valid manifest that is not canonical, with an undecided layout: the advice is still `vegapunk config set layout` (PD-002 `chk_03_advice_with_a_non_canonical_manifest`).
+3. Git and Jujutsu together: `version_control` is `ok` and names both (PD-002 `chk_05_several_version_controls`).
+4. An excluded directory inside another excluded one is reported as having no effect (PD-001 `s005_det_01_nested_exclusion_is_never_met`).
+5. An `ok` check has an empty `advice` array in JSON, never null (PD-003 `rpt_02_advice_is_always_an_array`).
+
+## Dependency graph
+
+```mermaid
+graph LR
+  PD001[PD-001 Met exclusions and the temporary file] --> PD002[PD-002 Checks]
+  PD002 --> PD003[PD-003 Reports]
+  PD003 --> PD004[PD-004 The command]
+  PD004 --> PD005[PD-005 Black-box tests]
+  PD005 --> PD006[PD-006 Documentation]
+  PD006 --> PD007[PD-007 Close-out]
+```
+
+## Backlog
+
+### Task 1 · PD-001 · Met exclusions and the temporary file
+
+- **Status:** Not started.
+- **Depends on:** nothing
+- **Size:** S
+- **Covers:** 005-DET-01, the reading part of 005-CHK-02 (D-03, D-05)
+- **Deliverables:** `src/files.rs`, `src/detect.rs`.
+
+**Interfaces (produces):** `Listing::excluded: Vec<RelPath>`; `files::temporary_exists(&Path) -> Result<bool, io::Error>`.
+
+- [ ] **Step 1: Write the failing tests:** `s005_det_01_met_exclusions` (AC-008's tree: `tests/fixtures` met; `missing`, `Cargo.toml`, `node_modules/x`, `.vscode` not; `.github` met); `s005_det_01_nested_exclusion_is_never_met`; `chk_02_temporary_exists` (nothing, a file, a directory, a symbolic link, a FIFO under a timeout).
+- [ ] **Step 2: Run** `cargo test --locked --lib files`: failures.
+- [ ] **Step 3: Implement** D-05 and `temporary_exists`.
+- [ ] **Step 4: Run** the tests and `scripts/check`. **Commit:** `Record the excluded directories the walk meets`.
+
+**Done when:** the tests pass and every earlier walk test still passes.
+
+### Task 2 · PD-002 · The checks
+
+- **Status:** Not started.
+- **Depends on:** PD-001
+- **Size:** M
+- **Covers:** 005-CHK-01 to 005-CHK-05 (D-01, D-02)
+- **Deliverables:** `src/doctor.rs`, `src/lib.rs`; the module map in `AGENTS.md` and `docs/architecture.md`.
+
+**Interfaces (produces):** `doctor::{Status, Check, ManifestState, Input, checks}`.
+
+- [ ] **Step 1: Write the failing tests,** one or more per check and status: `chk_01_manifest`; `chk_02_manifest_form`; `chk_02_temporary`; `chk_03_layout` (recorded, detected, no projects, undecided with and without a manifest); `chk_03_layout_agreement`; `chk_03_advice_with_a_non_canonical_manifest`; `chk_04_detection`; `chk_04_exclusions`; `chk_05_repository_checks` (each finding present, absent, and absent with incomplete detection); `chk_05_unknown_git_head`; `chk_05_several_version_controls`; `chk_01_order_and_identifiers` (twelve checks, in order).
+- [ ] **Step 2: Run** `cargo test --locked --lib doctor`: failures.
+- [ ] **Step 3: Implement** D-01 and D-02.
+- [ ] **Step 4: Run** the tests and `scripts/check`. **Commit:** `Judge what Vegapunk sees of a project`.
+
+**Done when:** the tests pass.
+
+### Task 3 · PD-003 · Reports
+
+- **Status:** Not started.
+- **Depends on:** PD-002
+- **Size:** S
+- **Covers:** 005-RPT-01 to 005-RPT-03 (D-04)
+- **Deliverables:** `src/report.rs`.
+
+- [ ] **Step 1: Write the failing tests:** `rpt_01_doctor_text` (the layout, advice indentation, `Project:   no manifest`); `rpt_01_result_line` (every combination of counts, and `no problems`); `rpt_02_doctor_json` (keys and order, summary); `rpt_02_advice_is_always_an_array`; `rpt_03_doctor_escapes` (control and bidirectional characters in evidence, in text and JSON).
+- [ ] **Step 2: Run** `cargo test --locked --lib report`: failures.
+- [ ] **Step 3: Implement** D-04.
+- [ ] **Step 4: Run** the tests and `scripts/check`. **Commit:** `Report the doctor's checks`.
+
+**Done when:** the tests pass.
+
+### Task 4 · PD-004 · The command
+
+- **Status:** Not started.
+- **Depends on:** PD-003
+- **Size:** M
+- **Covers:** 005-DR-01 to 005-DR-03 (D-03)
+- **Deliverables:** `src/project.rs`, `src/cli.rs`, `src/error.rs`; `docs/cli.md`'s command list and exit codes.
+
+- [ ] **Step 1: Write the failing tests:** `dr_01_doctor_is_parsed` (with and without `--json`); `dr_02_manifest_errors_become_a_check` (missing, `.vegapunk` without a manifest, invalid, a symbolic link); `dr_02_vegapunk_as_a_file`; `dr_03_problems_exit_with_1` (and warnings with 0); `dr_01_doctor_changes_nothing`.
+- [ ] **Step 2: Run** `cargo test --locked --lib`: failures.
+- [ ] **Step 3: Implement** D-03 and `Status::Negative`.
+- [ ] **Step 4: Run** the tests and `scripts/check`. **Commit:** `Add vegapunk doctor`.
+
+**Done when:** the tests pass.
+
+### Task 5 · PD-005 · Black-box tests
+
+- **Status:** Not started.
+- **Depends on:** PD-004
+- **Size:** M
+- **Covers:** AC-001 to AC-011
+- **Deliverables:** `tests/doctor.rs`.
+
+- [ ] **Step 1: Write the black-box tests,** one or more per criterion: `dr_01_healthy_project` (AC-001); `dr_02_manifest_problems` (AC-002); `chk_02_non_canonical_manifest` (AC-003); `chk_02_temporary_file` (AC-004); `chk_03_undecided_layout` (AC-005); `chk_03_recorded_layout_disagrees` (AC-006); `chk_04_incomplete_detection` (AC-007); `chk_04_exclusions_without_effect` (AC-008); `chk_05_missing_basics` (AC-009); `rpt_03_hostile_names` (AC-010); `dr_03_usage_and_runtime_errors` (AC-011).
+- [ ] **Step 2: Run** `cargo test --locked --test doctor`. Tests that pass at once are acceptance tests written after the code; mutation testing in PD-007 checks that they bite.
+- [ ] **Step 3: Run** `scripts/check`. **Commit:** `Test vegapunk doctor end to end`.
+
+**Done when:** every criterion from AC-001 to AC-011 has a passing black-box test.
+
+### Task 6 · PD-006 · Documentation
+
+- **Status:** Not started.
+- **Depends on:** PD-005
+- **Size:** M
+- **Covers:** 005-DOC-01, AC-012
+- **Deliverables:** `docs/cli.md`, `docs/project.md`, `docs/architecture.md`, `docs/security.md`, `AGENTS.md`, `docs/roadmap.md`, `README.md`, `skills/vegapunk/SKILL.md`; a docs test.
+
+- [ ] **Step 1: Write the failing test:** `s005_doc_01_cli_doc_lists_every_check` (every identifier and title of `doctor::checks` appears in `docs/cli.md`).
+- [ ] **Step 2: Write** the documents.
+- [ ] **Step 3: Audit** them against the code and the tests, and record it in review.md.
+- [ ] **Step 4: Run** `scripts/check`. **Commit:** `Document vegapunk doctor`.
+
+**Done when:** the docs test passes and the audit is recorded.
+
+### Task 7 · PD-007 · Close-out
+
+- **Status:** Not started.
+- **Depends on:** PD-006
+- **Size:** M
+- **Covers:** AC-013, AC-014
+- **Deliverables:** `review.md`.
+
+- [ ] Dogfooding (AC-013).
+- [ ] Traceability: every requirement ID has a test named after it.
+- [ ] Mutation testing restricted to this spec's lines, and coverage.
+- [ ] Up to two Codex review rounds on the code; each finding fixed test first or accepted with a reason.
+- [ ] Push, the pull request, and CI.
+
+**Done when:** every acceptance criterion has its evidence in review.md.
