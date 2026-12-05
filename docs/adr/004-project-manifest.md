@@ -3,6 +3,7 @@
 - **Status:** Accepted (2026-12-04)
 - **Date:** 2026-12-04
 - **Deciders:** Vegapunk maintainers
+- **Amended by:** [ADR-005](005-manifest-updates.md) rule 7, which applies rule 6 to released schemas only
 - **Related:** [Spec 001](../../specs/001-project-manifest/spec.md), research R10 (decisions R10-04 and R10-05), principle [P13](../constitution.md#p13--the-repository-is-the-source-of-truth), [ADR-001](001-deterministic-core.md) rule 5
 
 ## Context
@@ -44,7 +45,7 @@ Spec 001 also detects technologies and layout from the repository's files. That 
 3. **Decisions, not observations.** The manifest records what a person, or an agent acting for one, decided. What Vegapunk can detect from the repository is recomputed every time and never stored, so it cannot go stale and there is a single source for each fact. Who changed a decision, and when, is recorded by the repository's history.
 4. **Nothing else.** The manifest and everything under `.vegapunk/` never contain secrets, credentials, operational state, logs, or evidence. Those live outside the repository, in a place chosen by the increment that first needs one.
 5. **Schema version.** The manifest has a top-level integer `schema`.
-6. **Strict reading.** An unknown key or table is an error, so typos are caught, and a new key always means a new schema.
+6. **Strict reading.** An unknown key or table is an error, so typos are caught, and a new key always means a new schema. ADR-005 rule 7 limits this to schemas that have been released.
 7. **No silent rewrites.** Vegapunk never overwrites or migrates a manifest as a side effect. Spec 001 has no command that changes an existing manifest.
 
 ### Compatibility policy

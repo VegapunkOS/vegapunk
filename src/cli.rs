@@ -9,7 +9,7 @@ use clap::error::ErrorKind;
 use clap::{Arg, ArgAction, ArgMatches, Command};
 
 use crate::error::{Error, Status};
-use crate::manifest::Layout;
+use crate::manifest::{Change, Layout};
 use crate::project::{self, InitOptions};
 use crate::report;
 use crate::text::escape;
@@ -39,6 +39,14 @@ fn command() -> Command {
                         .value_parser(["single", "monorepo"])
                         .help("Record the layout instead of detecting it"),
                 )
+                .arg(
+                    Arg::new("exclude")
+                        .long("exclude")
+                        .value_name("PATH")
+                        .action(ArgAction::Append)
+                        .value_parser(clap::value_parser!(OsString))
+                        .help("Do not detect inside this directory (repeatable)"),
+                )
                 .arg(json()),
         )
         .subcommand(
@@ -46,6 +54,49 @@ fn command() -> Command {
                 .about("Show the project in the current directory and what Vegapunk detects")
                 .arg(json()),
         )
+        .subcommand(
+            Command::new("config")
+                .about("Change a decision recorded in the project's manifest")
+                .subcommand_required(true)
+                .arg_required_else_help(true)
+                .subcommand(
+                    action("set", "Decide the layout", "layout").arg(
+                        Arg::new("value")
+                            .value_name("VALUE")
+                            .required(true)
+                            .value_parser(["single", "monorepo"])
+                            .help("The layout"),
+                    ),
+                )
+                .subcommand(action("unset", "Leave the layout undecided", "layout"))
+                .subcommand(
+                    action("add", "Exclude a directory from detection", "exclude").arg(path()),
+                )
+                .subcommand(action("remove", "Stop excluding a directory", "exclude").arg(path())),
+        )
+}
+
+/// A `config` action whose first argument is the one key it changes.
+fn action(name: &'static str, about: &'static str, key: &'static str) -> Command {
+    Command::new(name)
+        .about(about)
+        .arg_required_else_help(true)
+        .arg(
+            Arg::new("key")
+                .value_name("KEY")
+                .required(true)
+                .value_parser([key])
+                .help("The decision to change"),
+        )
+}
+
+/// The directory argument of `config add` and `config remove`.
+fn path() -> Arg {
+    Arg::new("path")
+        .value_name("PATH")
+        .required(true)
+        .value_parser(clap::value_parser!(OsString))
+        .help("A directory, relative to the project directory")
 }
 
 fn json() -> Arg {
@@ -165,11 +216,21 @@ fn dispatch(
                     Some("monorepo") => Some(Layout::Monorepo),
                     _ => None,
                 },
+                exclude: arguments
+                    .get_many::<OsString>("exclude")
+                    .map(|paths| paths.cloned().collect())
+                    .unwrap_or_default(),
                 json: arguments.get_flag("json"),
             };
             project::init(&root()?, &options, stdout)
         }
         Some(("project", arguments)) => project::show(&root()?, arguments.get_flag("json"), stdout),
+        Some(("config", arguments)) => {
+            // The arguments are checked before the current directory is read
+            // (002-CMD-09).
+            let change = change(arguments)?;
+            project::config(&root()?, &change, stdout)
+        }
         // Unreachable: `arg_required_else_help` rejects an invocation without
         // a command, and clap rejects unknown ones. It stays a usage error so
         // that a future change cannot turn it into a silent success.
@@ -177,6 +238,35 @@ fn dispatch(
             command().error(ErrorKind::MissingSubcommand, "no command was given"),
         )),
     }
+}
+
+/// The change a `config` invocation asks for (002-CMD-01).
+fn change(matches: &ArgMatches) -> Result<Change, Error> {
+    let path = |arguments: &ArgMatches| {
+        arguments
+            .get_one::<OsString>("path")
+            .map_or_else(|| Err(missing()), |path| project::exclude_path(path))
+    };
+    match matches.subcommand() {
+        Some(("set", arguments)) => {
+            match arguments.get_one::<String>("value").map(String::as_str) {
+                Some("single") => Ok(Change::SetLayout(Layout::Single)),
+                Some("monorepo") => Ok(Change::SetLayout(Layout::Monorepo)),
+                _ => Err(missing()),
+            }
+        }
+        Some(("unset", _)) => Ok(Change::UnsetLayout),
+        Some(("add", arguments)) => Ok(Change::AddExclude(path(arguments)?)),
+        Some(("remove", arguments)) => Ok(Change::RemoveExclude(path(arguments)?)),
+        _ => Err(missing()),
+    }
+}
+
+/// Unreachable: clap requires every action and argument and limits their
+/// values. It stays a usage error so that a future change cannot turn it into
+/// a silent success.
+fn missing() -> Error {
+    Error::Usage(command().error(ErrorKind::MissingSubcommand, "no complete change was given"))
 }
 
 #[cfg(test)]

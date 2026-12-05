@@ -12,9 +12,9 @@ Each goal produces one specification under `specs/`. Spec numbers start at 000, 
 
 | Goal | Spec | Increment | Status |
 |---|---|---|---|
-| 001 | [000](../specs/000-foundation/spec.md) | Foundation | Done; awaiting merge ([#1](https://github.com/VegapunkOS/vegapunk/pull/1)) |
-| 002 | [001](../specs/001-project-manifest/spec.md) | Project Manifest, with technology and layout detection | Done; awaiting merge ([#2](https://github.com/VegapunkOS/vegapunk/pull/2)) |
-| 003 | 002 | Project Configuration | Planned |
+| 001 | [000](../specs/000-foundation/spec.md) | Foundation | Done ([#1](https://github.com/VegapunkOS/vegapunk/pull/1)) |
+| 002 | [001](../specs/001-project-manifest/spec.md) | Project Manifest, with technology and layout detection | Done ([#2](https://github.com/VegapunkOS/vegapunk/pull/2)) |
+| 003 | [002](../specs/002-project-configuration/spec.md) | Project Configuration: excluded directories and `vegapunk config` | Done ([#3](https://github.com/VegapunkOS/vegapunk/pull/3)) |
 | 004 | 003 | Repository Discovery | Planned |
 | 005 | 004 | Adaptive Project Inception | Planned |
 | 006 | 005 | Project Doctor | Planned |
@@ -61,6 +61,8 @@ Phases group the increments by capability. Component IDs, such as INC-01, are re
   - INC-10 legacy adoption.
 - **Definition of done:** Vegapunk can initialize an empty project and adopt an existing one. It identifies what it knows and what it does not, preserves the user's decisions, and does not modify source code without authorization.
 - **Scope of goal 002 (maintainer, 2026-12-04):** the Project Manifest increment also detects the technologies and the layout of an existing repository, from file names and workspace declarations, which is the first slice of INC-02 and INC-07. When the files do not settle the layout, Vegapunk asks through the exact command that answers it, never through an interactive prompt. Goal 004 (Repository Discovery) keeps the deeper discovery: CI, tests, conventions, and architecture.
+- **Scope of goal 003 (decided under the maintainer's delegation, 2026-12-04):** the Project Configuration increment records the decisions detection cannot make: directories excluded from detection, in the manifest's `detection.exclude`, and a `vegapunk config` command that changes the layout and the exclusions safely ([ADR-005](adr/005-manifest-updates.md)). Profiles, policies, and per-user settings stay with later goals.
+- **Security gate for goal 004 (R07):** discovery reads files and runs nothing, Git included, and records no secrets ([security baseline](security.md), section 5).
 
 ### Phase 02 · Engineering Standards
 
@@ -223,11 +225,11 @@ Provisional, and subject to change.
 
 ## 4. Open research
 
-The research record lives outside this repository. Its conclusions enter as ADRs and specifications.
+The full research record lives outside this repository. Reports delivered in English Markdown are kept in [research](research/README.md) as inputs. Conclusions enter as ADRs and specifications.
 
 | Track | Topic | Blocks |
 |---|---|---|
-| R07 | Security & Governance | Running project tools, extensions, or agents; credential access; the decision and autonomy model |
+| R07 | Security & Governance | Delivered on 2026-12-05 as a candidate design ([report](research/R07-security-governance.md)). Until an ADR adopts its candidate decisions: running project tools, extensions, or agents; credential access; the decision and autonomy model ([security baseline](security.md#6-decisions-waiting-on-r07), section 6) |
 | R08 | Agent Economics | Automatic model or agent selection, retries, and concurrency |
 | R09 | State of the Market (build vs. buy) | Each significant component that overlaps with an existing project, including PlanDB, Furrow, AgentField, SWE-AF, and CodeAF. These remain candidates, never mandatory dependencies. |
 | R10 | Blueprint & Rust Design | Stable public contracts, persistence, and distributed architecture |

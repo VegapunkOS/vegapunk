@@ -1,15 +1,19 @@
-//! Black-box tests of `vegapunk init` and `vegapunk project` (Spec 001).
+//! Black-box tests of `vegapunk init`, `vegapunk project`, and `vegapunk
+//! config` (Specs 001 and 002).
 //!
-//! Every test name starts with the ID of the Spec 001 requirement it verifies,
-//! for example `prj_04_...` verifies 001-PRJ-04; `s001_cli_...` verifies
-//! 001-CLI-.. requirements. Fixtures are built in temporary directories, never
+//! Every test name starts with the ID of the requirement it verifies, for
+//! example `prj_04_...` verifies 001-PRJ-04; `s001_cli_...` verifies
+//! 001-CLI-.. requirements; `cmd_05_...` verifies 002-CMD-05, and
+//! `s002_ini_...` verifies 002-INI-.. requirements. Fixtures are built in temporary directories, never
 //! committed (plan D-12). Every invocation starts from an empty environment.
 
 // These tests build directory trees and start the binary under test; the bans
 // on file access and processes (clippy.toml) apply to Vegapunk itself.
 #![allow(clippy::disallowed_types, clippy::disallowed_methods)]
 
+use std::ffi::OsStr;
 use std::fs;
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -296,6 +300,7 @@ fn s001_cli_01_help_lists_both_commands() {
     for option in [
         "--name <NAME>",
         "--layout <LAYOUT>",
+        "--exclude <PATH>",
         "--json",
         "single",
         "monorepo",
@@ -413,6 +418,7 @@ fn rendered(name: &str, layout: Option<vegapunk::manifest::Layout>) -> String {
     vegapunk::manifest::render(&vegapunk::manifest::Manifest {
         name: name.to_owned(),
         layout,
+        exclude: Vec::new(),
     })
 }
 
@@ -586,7 +592,9 @@ fn ini_03_ambiguous_then_answered() {
          \x20 frontend   Node.js   frontend/package.json\n\
          Answer with one of:\n\
          \x20 vegapunk init --layout monorepo\n\
-         \x20 vegapunk init --layout single\n"
+         \x20 vegapunk init --layout single\n\
+         Or exclude directories that are not part of the project, such as test fixtures:\n\
+         \x20 vegapunk init --exclude <directory>\n"
     );
     let output = run_in(&dir, &["init", "--layout", "monorepo"]);
     assert_success(&output);
@@ -978,5 +986,1069 @@ proptest! {
         let output = run_in(dir.path(), &["project"]);
         let code = output.status.code();
         prop_assert!(code == Some(0) || code == Some(3), "exit code {:?}", code);
+    }
+}
+
+const HEADER: &str =
+    "# Vegapunk project manifest. Format: docs/project.md in the Vegapunk repository.\n";
+
+/// Tree `T` of Spec 002: a root project and a fixture project below it,
+/// with no workspace file, so the layout is ambiguous.
+fn ambiguous_tree(dir: &Path) {
+    tree(
+        dir,
+        &[
+            ("Cargo.toml", "[package]\nname = \"acme\"\n"),
+            ("tests/fixtures/app/package.json", "{}"),
+        ],
+    );
+}
+
+#[test]
+fn s002_ini_01_exclusion_decides_the_layout() {
+    let (_parent, dir) = named_dir("acme");
+    ambiguous_tree(&dir);
+    let output = run_in(&dir, &["init", "--exclude", "tests/fixtures"]);
+    assert_success(&output);
+    assert_eq!(
+        manifest_of(&dir),
+        format!(
+            "{HEADER}schema = 0\n\n[project]\nname = \"acme\"\n\n\
+             [detection]\nexclude = [\"tests/fixtures\"]\n"
+        )
+    );
+    let stdout = text(&output.stdout);
+    assert!(
+        stdout.contains(
+            "\nLayout:    single, detected from Cargo.toml\nExcluded:  \"tests/fixtures\"\n"
+        ),
+        "{stdout}"
+    );
+    assert!(!stdout.contains("tests/fixtures/app"), "{stdout}");
+}
+
+#[test]
+fn s002_ini_01_repeated_path_is_recorded_once() {
+    let (_parent, dir) = named_dir("acme");
+    let output = run_in(
+        &dir,
+        &["init", "--exclude", "b", "--exclude=a", "--exclude", "b"],
+    );
+    assert_success(&output);
+    assert!(
+        manifest_of(&dir).ends_with("\n[detection]\nexclude = [\"a\", \"b\"]\n"),
+        "{}",
+        manifest_of(&dir)
+    );
+}
+
+#[test]
+fn s002_ini_01_invalid_paths_are_usage_errors() {
+    let long = "a".repeat(256);
+    for (path, reason) in [
+        ("../x", "it has a . or .. component"),
+        ("/abs", "it starts with /"),
+        ("a//b", "it has an empty component"),
+        ("a/", "it ends with /"),
+        ("./a", "it has a . or .. component"),
+        ("a/./b", "it has a . or .. component"),
+        ("", "it is empty"),
+        (long.as_str(), "it is longer than 255 characters"),
+        ("a\tb", "it contains a control character"),
+    ] {
+        let (_parent, dir) = named_dir("acme");
+        let before = snapshot(&dir);
+        let output = run_in(&dir, &["init", &format!("--exclude={path}")]);
+        assert_usage_error_without_changes(&output, &dir, &before);
+        let stderr = text(&output.stderr);
+        let shown = path.replace('\t', "\\t");
+        assert_eq!(
+            stderr,
+            format!("error: cannot exclude '{shown}': {reason}\n"),
+            "{path:?}"
+        );
+    }
+    let (_parent, dir) = named_dir("acme");
+    let before = snapshot(&dir);
+    let output = vegapunk_in(&dir)
+        .arg("init")
+        .arg("--exclude")
+        .arg(OsStr::from_bytes(b"f\xffo"))
+        .output()
+        .expect("the binary should start");
+    assert_usage_error_without_changes(&output, &dir, &before);
+    assert_eq!(
+        text(&output.stderr),
+        "error: cannot exclude 'f\u{fffd}o': it is not valid UTF-8\n"
+    );
+    let (_parent, dir) = named_dir("acme");
+    assert_success(&run_in(&dir, &["init", "--exclude", &"é".repeat(255)]));
+}
+
+#[test]
+fn s002_ini_01_path_starting_with_a_dash() {
+    let (_parent, dir) = named_dir("acme");
+    assert_success(&run_in(&dir, &["init", "--exclude=-x"]));
+    assert!(manifest_of(&dir).ends_with("exclude = [\"-x\"]\n"));
+}
+
+#[test]
+fn s002_ini_02_suggestions_quote_every_option() {
+    let (_parent, dir) = named_dir("acme");
+    ambiguous_tree(&dir);
+    let before = snapshot(&dir);
+    let output = run_in(&dir, &["init", "--name", "my app", "--exclude", "it's"]);
+    assert_usage_error_without_changes(&output, &dir, &before);
+    let stderr = text(&output.stderr);
+    let options = "--name='my app' --exclude='it'\\''s'";
+    assert!(
+        stderr.ends_with(&format!(
+            "Answer with one of:\n\
+             \x20 vegapunk init --layout monorepo {options}\n\
+             \x20 vegapunk init --layout single {options}\n\
+             Or exclude directories that are not part of the project, such as test fixtures:\n\
+             \x20 vegapunk init --exclude <directory> {options}\n"
+        )),
+        "{stderr}"
+    );
+    // The suggested command, as a shell passes it.
+    let output = vegapunk_in(&dir)
+        .args([
+            "init",
+            "--layout",
+            "single",
+            "--name=my app",
+            "--exclude=it's",
+        ])
+        .output()
+        .expect("the binary should start");
+    assert_success(&output);
+    assert!(manifest_of(&dir).ends_with("exclude = [\"it's\"]\n"));
+}
+
+#[test]
+fn s002_ini_03_order_of_checks() {
+    let cases: [(&[&str], &str); 4] = [
+        (&["--name= x", "--exclude=../x"], "as the project name"),
+        (&["--exclude=b//", "--exclude=../x"], "cannot exclude 'b//'"),
+        (&["--exclude=../x"], "cannot exclude '../x'"),
+        (&["--exclude=a"], ""),
+    ];
+    for (args, expected) in cases {
+        let (_parent, dir) = named_dir("acme");
+        tree(&dir, &[(".vegapunk/keep", "")]);
+        let output = run_in(&dir, &[&["init"], args].concat());
+        let stderr = text(&output.stderr);
+        if expected.is_empty() {
+            // A valid path reaches the existing `.vegapunk`.
+            assert_eq!(output.status.code(), Some(3), "{stderr}");
+        } else {
+            assert_eq!(output.status.code(), Some(2), "{stderr}");
+            assert!(stderr.contains(expected), "{args:?}: {stderr}");
+        }
+    }
+}
+
+/// Paths that make `acme`'s manifest exactly `bytes` long.
+fn paths_for_size(bytes: usize) -> Vec<String> {
+    let mut paths: Vec<String> = (0..252)
+        .map(|index| format!("{index:03}{}", "a".repeat(252)))
+        .collect();
+    let base = vegapunk::manifest::render(&vegapunk::manifest::Manifest {
+        name: "acme".to_owned(),
+        layout: None,
+        exclude: paths.clone(),
+    })
+    .len();
+    let filler = bytes - base - 4;
+    paths.push(format!("zzz{}", "b".repeat(filler - 3)));
+    paths
+}
+
+#[test]
+fn cfg_04_init_size_boundary() {
+    let limit = vegapunk::manifest::MAX_BYTES;
+    let (_parent, dir) = named_dir("acme");
+    let args = |paths: Vec<String>| -> Vec<String> {
+        let mut args = vec!["init".to_owned()];
+        args.extend(paths.into_iter().map(|path| format!("--exclude={path}")));
+        args
+    };
+    let over = run_in(
+        &dir,
+        &args(paths_for_size(limit + 1))
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+    );
+    assert_eq!(over.status.code(), Some(2));
+    assert_eq!(
+        text(&over.stderr),
+        format!(
+            "error: the manifest would be {} bytes, more than the limit of 65536\n\
+             Exclude fewer directories, or shorter paths.\n",
+            limit + 1
+        )
+    );
+    assert!(!dir.join(".vegapunk").exists());
+    let at_limit = run_in(
+        &dir,
+        &args(paths_for_size(limit))
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+    );
+    assert_success(&at_limit);
+    assert_eq!(manifest_of(&dir).len(), limit);
+    assert_success(&run_in(&dir, &["project"]));
+}
+
+#[test]
+fn s002_prj_01_init_json_excluded() {
+    for (args, expected) in [
+        (
+            &["init", "--json", "--exclude=b", "--exclude=a"][..],
+            "[\n      \"a\",\n      \"b\"\n    ]",
+        ),
+        (&["init", "--json"][..], "[]"),
+    ] {
+        let (_parent, dir) = named_dir("acme");
+        for output in [run_in(&dir, args), run_in(&dir, &["project", "--json"])] {
+            assert_success(&output);
+            let stdout = text(&output.stdout);
+            assert!(
+                stdout.contains(&format!(
+                    "\n  \"detection\": {{\n    \"excluded\": {expected},\n    \"complete\": true,"
+                )),
+                "{stdout}"
+            );
+        }
+    }
+}
+
+#[test]
+fn s002_prj_03_project_with_vegapunk_but_no_manifest() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir(dir.path().join(".vegapunk")).unwrap();
+    let output = run_in(dir.path(), &["project"]);
+    assert_runtime_error(&output);
+    assert_eq!(
+        text(&output.stderr),
+        "error: no Vegapunk project here: .vegapunk exists, but .vegapunk/project.toml \
+         was not found\n\
+         If an earlier vegapunk init was interrupted, remove .vegapunk and run vegapunk \
+         init again.\n"
+    );
+}
+
+// `vegapunk config` (Spec 002).
+
+use std::os::unix::fs::MetadataExt;
+use vegapunk::manifest::Layout;
+
+const MANIFEST_PATH: &str = ".vegapunk/project.toml";
+const TEMPORARY: &str = ".vegapunk/project.toml.tmp";
+
+/// A directory named `acme`, made a project by `vegapunk init`.
+fn initialized() -> (tempfile::TempDir, PathBuf) {
+    let (parent, dir) = named_dir("acme");
+    assert_success(&run_in(&dir, &["init"]));
+    (parent, dir)
+}
+
+fn decided(layout: Option<Layout>, exclude: &[&str]) -> String {
+    vegapunk::manifest::render(&vegapunk::manifest::Manifest {
+        name: "acme".to_owned(),
+        layout,
+        exclude: exclude.iter().map(|path| (*path).to_owned()).collect(),
+    })
+}
+
+/// What shows that a file was not touched: its bytes, its modification time,
+/// and its inode, which a rename would change.
+fn fingerprint(path: &Path) -> (Vec<u8>, std::time::SystemTime, u64) {
+    let metadata = fs::symlink_metadata(path).expect("metadata");
+    (
+        fs::read(path).unwrap_or_default(),
+        metadata.modified().expect("a modification time"),
+        metadata.ino(),
+    )
+}
+
+/// `vegapunk` under `/bin/sh` with a umask, for permission tests.
+fn with_umask(dir: &Path, umask: &str, args: &str) -> Output {
+    let mut command = Command::new("/bin/sh");
+    command
+        .arg("-c")
+        .arg(format!("umask {umask} && exec \"$0\" {args}"))
+        .arg(env!("CARGO_BIN_EXE_vegapunk"))
+        .env_clear()
+        .current_dir(dir);
+    if std::env::var_os("LLVM_PROFILE_FILE").is_some() {
+        command.env("LLVM_PROFILE_FILE", "/dev/null");
+    }
+    command.output().expect("the shell should start")
+}
+
+/// Arguments, the success line's change, and the decisions afterwards.
+type Step<'a> = (&'a [&'a str], &'a str, Option<Layout>, &'a [&'a str]);
+
+#[test]
+fn cmd_01_round_trip_of_every_change() {
+    let (_parent, dir) = initialized();
+    let first = manifest_of(&dir);
+    assert_eq!(first, decided(None, &[]));
+    let steps: [Step; 6] = [
+        (
+            &["config", "set", "layout", "monorepo"],
+            "layout = \"monorepo\"",
+            Some(Layout::Monorepo),
+            &[],
+        ),
+        (
+            &["config", "add", "exclude", "examples"],
+            "\"examples\" excluded",
+            Some(Layout::Monorepo),
+            &["examples"],
+        ),
+        (
+            &["config", "add", "exclude", "docs"],
+            "\"docs\" excluded",
+            Some(Layout::Monorepo),
+            &["docs", "examples"],
+        ),
+        (
+            &["config", "remove", "exclude", "examples"],
+            "\"examples\" no longer excluded",
+            Some(Layout::Monorepo),
+            &["docs"],
+        ),
+        (
+            &["config", "remove", "exclude", "docs"],
+            "\"docs\" no longer excluded",
+            Some(Layout::Monorepo),
+            &[],
+        ),
+        (&["config", "unset", "layout"], "layout removed", None, &[]),
+    ];
+    for (args, done, layout, exclude) in steps {
+        let output = run_in(&dir, args);
+        assert_success(&output);
+        assert_eq!(
+            text(&output.stdout),
+            format!("Updated .vegapunk/project.toml: {done}\n")
+        );
+        assert_eq!(manifest_of(&dir), decided(layout, exclude), "{args:?}");
+        assert!(!dir.join(TEMPORARY).exists());
+        let report = run_in(&dir, &["project", "--json"]);
+        assert_success(&report);
+        let value: serde_json::Value = serde_json::from_slice(&report.stdout).expect("JSON");
+        let expected_layout = layout.map_or(serde_json::Value::Null, |layout| {
+            serde_json::Value::from(layout.as_str())
+        });
+        assert_eq!(value.pointer("/layout/value"), Some(&expected_layout));
+        assert_eq!(
+            value.pointer("/detection/excluded"),
+            Some(&serde_json::Value::from(exclude.to_vec()))
+        );
+    }
+    assert_eq!(manifest_of(&dir), first);
+}
+
+#[test]
+fn cmd_03_change_in_effect_writes_nothing() {
+    let (_parent, dir) = initialized();
+    assert_success(&run_in(&dir, &["config", "set", "layout", "single"]));
+    assert_success(&run_in(&dir, &["config", "add", "exclude", "x"]));
+    let manifest = dir.join(MANIFEST_PATH);
+    let cases: [(&[&str], &str); 3] = [
+        (
+            &["config", "set", "layout", "single"],
+            "layout is already \"single\"",
+        ),
+        (
+            &["config", "add", "exclude", "x"],
+            "\"x\" is already excluded",
+        ),
+        (
+            &["config", "remove", "exclude", "y"],
+            "\"y\" is not excluded",
+        ),
+    ];
+    let canonical = manifest_of(&dir);
+    for form in ["canonical", "with a comment", "with a temporary file"] {
+        fs::write(&manifest, &canonical).unwrap();
+        if form == "with a comment" {
+            fs::write(&manifest, format!("{canonical}# note\n")).unwrap();
+        }
+        if form == "with a temporary file" {
+            fs::write(dir.join(TEMPORARY), "someone's").unwrap();
+        }
+        for (args, in_effect) in cases {
+            let before = fingerprint(&manifest);
+            let output = run_in(&dir, args);
+            assert_success(&output);
+            assert_eq!(text(&output.stdout), format!("No change: {in_effect}\n"));
+            assert_eq!(fingerprint(&manifest), before, "{form}: {args:?}");
+        }
+    }
+    assert_eq!(fs::read(dir.join(TEMPORARY)).unwrap(), b"someone's");
+    // Clearing a layout that is not set.
+    let (_parent, fresh) = initialized();
+    let before = fingerprint(&fresh.join(MANIFEST_PATH));
+    let output = run_in(&fresh, &["config", "unset", "layout"]);
+    assert_success(&output);
+    assert_eq!(text(&output.stdout), "No change: layout is not set\n");
+    assert_eq!(fingerprint(&fresh.join(MANIFEST_PATH)), before);
+}
+
+#[test]
+fn cmd_04_non_canonical_is_refused() {
+    let refusal = "error: .vegapunk/project.toml differs from the form vegapunk writes, \
+                   so vegapunk config will not rewrite it\n\
+                   Rewriting it would lose its comments or formatting.\n\
+                   Make the change by hand: in the project table, set layout = \"single\"\n";
+    for contents in [
+        format!("{}# note\n", decided(None, &[])),
+        "schema = 0\nproject = { name = \"acme\" }\n".to_owned(),
+    ] {
+        let (_parent, dir) = named_dir("acme");
+        tree(&dir, &[(MANIFEST_PATH, &contents)]);
+        let before = snapshot(&dir);
+        let output = run_in(&dir, &["config", "set", "layout", "single"]);
+        assert_runtime_error(&output);
+        assert_eq!(text(&output.stderr), refusal);
+        assert_eq!(snapshot(&dir), before);
+    }
+}
+
+#[test]
+fn cmd_04_missing_final_newline_is_not_canonical() {
+    let (_parent, dir) = named_dir("acme");
+    tree(&dir, &[(MANIFEST_PATH, decided(None, &[]).trim_end())]);
+    let before = snapshot(&dir);
+    let output = run_in(&dir, &["config", "add", "exclude", "docs"]);
+    assert_runtime_error(&output);
+    assert!(
+        text(&output.stderr).ends_with(
+            "Make the change by hand: in the detection table, add \"docs\" to the exclude \
+             array (create them if missing)\n"
+        ),
+        "{}",
+        text(&output.stderr)
+    );
+    assert_eq!(snapshot(&dir), before);
+}
+
+#[test]
+fn cmd_02_manifest_problems() {
+    let canonical = decided(None, &[]);
+    let missing = "error: no Vegapunk project here: .vegapunk/project.toml was not found\n";
+    let stale = "error: .vegapunk/project.toml.tmp already exists, so vegapunk config changed \
+                 nothing\n";
+    let cases: [(&str, &str); 8] = [
+        ("no .vegapunk", missing),
+        (
+            ".vegapunk without a manifest",
+            "error: no Vegapunk project here: .vegapunk exists",
+        ),
+        (
+            "invalid manifest",
+            "error: invalid manifest .vegapunk/project.toml:2:",
+        ),
+        (
+            "symbolic-link manifest",
+            "error: .vegapunk/project.toml is a symbolic link",
+        ),
+        (".vegapunk is a file", "error: .vegapunk is a regular file"),
+        ("a file at the temporary path", stale),
+        ("a directory at the temporary path", stale),
+        ("a dangling link at the temporary path", stale),
+    ];
+    for (case, message) in cases {
+        let (_parent, dir) = named_dir("acme");
+        let vegapunk = dir.join(".vegapunk");
+        match case {
+            "no .vegapunk" => {}
+            ".vegapunk without a manifest" => fs::create_dir(&vegapunk).unwrap(),
+            "invalid manifest" => tree(&dir, &[(MANIFEST_PATH, "schema = 0\n[project\n")]),
+            "symbolic-link manifest" => {
+                tree(&dir, &[("real.toml", &canonical)]);
+                fs::create_dir(&vegapunk).unwrap();
+                symlink(dir.join("real.toml"), dir.join(MANIFEST_PATH)).unwrap();
+            }
+            ".vegapunk is a file" => fs::write(&vegapunk, "").unwrap(),
+            "a file at the temporary path" => {
+                tree(&dir, &[(MANIFEST_PATH, &canonical), (TEMPORARY, "x")]);
+            }
+            "a directory at the temporary path" => {
+                tree(
+                    &dir,
+                    &[
+                        (MANIFEST_PATH, &canonical),
+                        (".vegapunk/project.toml.tmp/x", ""),
+                    ],
+                );
+            }
+            _ => {
+                tree(&dir, &[(MANIFEST_PATH, &canonical)]);
+                symlink(dir.join("nowhere"), dir.join(TEMPORARY)).unwrap();
+            }
+        }
+        let before = snapshot(&dir);
+        let output = run_in(&dir, &["config", "set", "layout", "single"]);
+        assert_runtime_error(&output);
+        assert!(
+            text(&output.stderr).starts_with(message),
+            "{case}: {}",
+            text(&output.stderr)
+        );
+        assert_eq!(snapshot(&dir), before, "{case}");
+    }
+}
+
+#[test]
+fn s002_cli_01_usage_errors() {
+    let (_parent, dir) = initialized();
+    let before = snapshot(&dir);
+    for args in [
+        &["config"][..],
+        &["config", "set"],
+        &["config", "set", "layout"],
+        &["config", "set", "layout", "both"],
+        &["config", "set", "colour", "x"],
+        &["config", "unset", "exclude"],
+        &["config", "add", "exclude"],
+        &["config", "add", "layout", "x"],
+        &["config", "add", "exclude", "-x"],
+        &["config", "remove", "exclude", "a/../b"],
+        &["config", "rename", "layout"],
+    ] {
+        let output = run_in(&dir, args);
+        assert_usage_error_without_changes(&output, &dir, &before);
+        assert!(!output.stderr.is_empty(), "{args:?}");
+    }
+    let bare = run_in(&dir, &["config"]);
+    assert!(text(&bare.stderr).contains("Usage: vegapunk config <COMMAND>"));
+    let output = run_in(&dir, &["config", "add", "exclude", "--", "-x"]);
+    assert_success(&output);
+    assert_eq!(
+        text(&output.stdout),
+        "Updated .vegapunk/project.toml: \"-x\" excluded\n"
+    );
+}
+
+#[test]
+fn s002_cli_01_help_lists_config() {
+    let dir = tempfile::tempdir().unwrap();
+    let help = run_in(dir.path(), &["--help"]);
+    assert!(
+        text(&help.stdout).contains("\n  config "),
+        "{}",
+        text(&help.stdout)
+    );
+    let config = run_in(dir.path(), &["config", "--help"]);
+    assert_eq!(config.status.code(), Some(0));
+    for action in ["set", "unset", "add", "remove"] {
+        assert!(
+            text(&config.stdout).contains(&format!("\n  {action} ")),
+            "{action}: {}",
+            text(&config.stdout)
+        );
+        let help = run_in(dir.path(), &["config", action, "--help"]);
+        assert_eq!(help.status.code(), Some(0), "{action}");
+        assert!(
+            text(&help.stdout).contains(&format!("Usage: vegapunk config {action} ")),
+            "{}",
+            text(&help.stdout)
+        );
+    }
+}
+
+#[test]
+fn cmd_09_path_before_manifest() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = run_in(dir.path(), &["config", "add", "exclude", "../x"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(
+        text(&output.stderr),
+        "error: cannot exclude '../x': it has a . or .. component\n"
+    );
+    assert!(snapshot(dir.path()).is_empty());
+}
+
+#[test]
+fn s002_det_02_exclusions_with_no_effect() {
+    let files: &[(&str, &str)] = &[
+        ("Cargo.toml", "[workspace]\nmembers = [\"a\"]\n"),
+        ("a/go.mod", ""),
+        ("b/package.json", "{}"),
+        ("node_modules/x/package.json", "{}"),
+    ];
+    let detection = |exclude: &[&str]| {
+        let (_parent, dir) = named_dir("acme");
+        tree(&dir, files);
+        tree(&dir, &[(MANIFEST_PATH, &decided(None, exclude))]);
+        let output = run_in(&dir, &["project", "--json"]);
+        assert_success(&output);
+        let mut value: serde_json::Value = serde_json::from_slice(&output.stdout).expect("JSON");
+        if let Some(detection) = value.get_mut("detection").and_then(|d| d.as_object_mut()) {
+            detection.remove("excluded");
+        }
+        value
+    };
+    assert_eq!(
+        detection(&["missing", "a/go.mod", "node_modules", "Cargo.toml"]),
+        detection(&[])
+    );
+}
+
+#[test]
+fn cfg_04_config_size_boundary() {
+    let limit = vegapunk::manifest::MAX_BYTES;
+    let mut paths = paths_for_size(limit);
+    let last = paths.pop().unwrap_or_default();
+    let (_parent, dir) = named_dir("acme");
+    let mut args = vec!["init".to_owned()];
+    args.extend(paths.iter().map(|path| format!("--exclude={path}")));
+    assert_success(&run_in(
+        &dir,
+        &args.iter().map(String::as_str).collect::<Vec<_>>(),
+    ));
+    let output = run_in(&dir, &["config", "add", "exclude", &last]);
+    assert_success(&output);
+    assert_eq!(manifest_of(&dir).len(), limit);
+    let before = snapshot(&dir);
+    let output = run_in(&dir, &["config", "add", "exclude", "z"]);
+    assert_usage_error_without_changes(&output, &dir, &before);
+    assert_eq!(
+        text(&output.stderr),
+        format!(
+            "error: the manifest would be {} bytes, more than the limit of 65536\n\
+             Exclude fewer directories, or shorter paths.\n",
+            limit + 5
+        )
+    );
+}
+
+#[test]
+fn cmd_05_mode_is_kept() {
+    for mode in [0o600, 0o640] {
+        let (_parent, dir) = initialized();
+        let manifest = dir.join(MANIFEST_PATH);
+        fs::set_permissions(&manifest, fs::Permissions::from_mode(mode)).unwrap();
+        let output = with_umask(&dir, "022", "config set layout single");
+        assert_success(&output);
+        assert_eq!(manifest_of(&dir), decided(Some(Layout::Single), &[]));
+        let after = fs::metadata(&manifest).unwrap().permissions().mode() & 0o777;
+        assert_eq!(after, mode, "{mode:o}");
+    }
+}
+
+/// The groups of this user other than `current`, from `id -G`.
+fn other_groups(current: u32) -> Vec<u32> {
+    let output = Command::new("id").arg("-G").output().expect("id runs");
+    text(&output.stdout)
+        .split_whitespace()
+        .filter_map(|group| group.parse().ok())
+        .filter(|group| *group != current)
+        .collect()
+}
+
+#[test]
+fn cmd_06_hard_link_and_group_change_are_refused() {
+    let edit = "Make the change by hand: in the project table, set layout = \"single\"\n";
+    let (_parent, dir) = initialized();
+    let manifest = dir.join(MANIFEST_PATH);
+    fs::hard_link(&manifest, dir.join("alias.toml")).unwrap();
+    let before = snapshot(&dir);
+    let output = run_in(&dir, &["config", "set", "layout", "single"]);
+    assert_runtime_error(&output);
+    assert_eq!(
+        text(&output.stderr),
+        format!(
+            "error: .vegapunk/project.toml has other hard links, and replacing it would \
+             separate them\n{edit}"
+        )
+    );
+    assert_eq!(snapshot(&dir), before);
+
+    let (_parent, dir) = initialized();
+    let manifest = dir.join(MANIFEST_PATH);
+    let current = fs::metadata(&manifest).unwrap().gid();
+    let Some(group) = other_groups(current)
+        .into_iter()
+        .find(|group| std::os::unix::fs::chown(&manifest, None, Some(*group)).is_ok())
+    else {
+        eprintln!("skipped: this user has no other group to give the manifest");
+        return;
+    };
+    assert_eq!(fs::metadata(&manifest).unwrap().gid(), group);
+    let before = snapshot(&dir);
+    let output = run_in(&dir, &["config", "set", "layout", "single"]);
+    assert_runtime_error(&output);
+    assert_eq!(
+        text(&output.stderr),
+        format!(
+            "error: .vegapunk/project.toml belongs to another owner or group, and replacing it \
+             would change them\n{edit}"
+        )
+    );
+    assert_eq!(snapshot(&dir), before);
+    assert!(!dir.join(TEMPORARY).exists());
+}
+
+#[test]
+fn cmd_08_failed_directory_sync() {
+    if !permissions_apply() {
+        eprintln!("skipped: permissions do not stop this user (root?)");
+        return;
+    }
+    let (_parent, dir) = initialized();
+    let vegapunk = dir.join(".vegapunk");
+    fs::set_permissions(&vegapunk, fs::Permissions::from_mode(0o333)).unwrap();
+    let output = run_in(&dir, &["config", "set", "layout", "single"]);
+    fs::set_permissions(&vegapunk, fs::Permissions::from_mode(0o755)).unwrap();
+    assert_runtime_error(&output);
+    let stderr = text(&output.stderr);
+    assert!(
+        stderr.starts_with("error: could not sync .vegapunk: "),
+        "{stderr}"
+    );
+    assert!(
+        stderr.ends_with(
+            "The change to .vegapunk/project.toml was made, but it may not survive a crash.\n\
+             Running the same command again is safe.\n"
+        ),
+        "{stderr}"
+    );
+    assert_eq!(manifest_of(&dir), decided(Some(Layout::Single), &[]));
+    let again = run_in(&dir, &["config", "set", "layout", "single"]);
+    assert_success(&again);
+    assert_eq!(
+        text(&again.stdout),
+        "No change: layout is already \"single\"\n"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn cmd_08_full_stdout_keeps_the_change() {
+    let (_parent, dir) = initialized();
+    let full = fs::OpenOptions::new()
+        .write(true)
+        .open("/dev/full")
+        .expect("/dev/full");
+    let output = vegapunk_in(&dir)
+        .args(["config", "set", "layout", "single"])
+        .stdout(full)
+        .output()
+        .expect("the binary should start");
+    assert_eq!(output.status.code(), Some(3));
+    let stderr = text(&output.stderr);
+    assert!(
+        stderr.starts_with("error: could not write output: "),
+        "{stderr}"
+    );
+    assert!(
+        stderr.ends_with(
+            "The change to .vegapunk/project.toml was made.\n\
+             Running the same command again is safe.\n"
+        ),
+        "{stderr}"
+    );
+    assert_eq!(manifest_of(&dir), decided(Some(Layout::Single), &[]));
+}
+
+#[test]
+fn cmd_08_failure_before_rename() {
+    if !permissions_apply() {
+        eprintln!("skipped: permissions do not stop this user (root?)");
+        return;
+    }
+    let (_parent, dir) = initialized();
+    let vegapunk = dir.join(".vegapunk");
+    let before = manifest_of(&dir);
+    fs::set_permissions(&vegapunk, fs::Permissions::from_mode(0o555)).unwrap();
+    let output = run_in(&dir, &["config", "set", "layout", "single"]);
+    fs::set_permissions(&vegapunk, fs::Permissions::from_mode(0o755)).unwrap();
+    assert_runtime_error(&output);
+    assert!(
+        text(&output.stderr).starts_with("error: could not create .vegapunk/project.toml.tmp: "),
+        "{}",
+        text(&output.stderr)
+    );
+    assert_eq!(manifest_of(&dir), before);
+    assert!(fs::symlink_metadata(dir.join(TEMPORARY)).is_err());
+}
+
+#[test]
+fn s002_prj_02_project_advice() {
+    let (_parent, dir) = named_dir("acme");
+    ambiguous_tree(&dir);
+    tree(&dir, &[(MANIFEST_PATH, &decided(None, &[]))]);
+    let output = run_in(&dir, &["project"]);
+    assert_success(&output);
+    assert!(
+        text(&output.stdout).contains(
+            "\x20          To decide, run one of:\n\
+             \x20            vegapunk config set layout monorepo\n\
+             \x20            vegapunk config set layout single\n\
+             \x20          Or exclude directories that are not part of the project:\n\
+             \x20            vegapunk config add exclude <directory>\n"
+        ),
+        "{}",
+        text(&output.stdout)
+    );
+    // The advice works: after it, the layout is decided.
+    assert_success(&run_in(
+        &dir,
+        &["config", "add", "exclude", "tests/fixtures"],
+    ));
+    assert!(
+        text(&run_in(&dir, &["project"]).stdout)
+            .contains("\nLayout:    single, detected from Cargo.toml\n")
+    );
+}
+
+#[test]
+fn s002_fs_01_linked_vegapunk_is_refused() {
+    let (_parent, real) = initialized();
+    let (_other, dir) = named_dir("acme");
+    symlink(real.join(".vegapunk"), dir.join(".vegapunk")).unwrap();
+    let before = snapshot(&real);
+    let output = run_in(&dir, &["config", "set", "layout", "single"]);
+    assert_runtime_error(&output);
+    assert!(
+        text(&output.stderr).starts_with("error: .vegapunk is a symbolic link"),
+        "{}",
+        text(&output.stderr)
+    );
+    assert_eq!(snapshot(&real), before);
+}
+
+#[test]
+fn cmd_07_success_lines_quote_paths() {
+    let (_parent, dir) = initialized();
+    let output = run_in(&dir, &["config", "add", "exclude", "a\"b, c"]);
+    assert_success(&output);
+    assert_eq!(
+        text(&output.stdout),
+        "Updated .vegapunk/project.toml: \"a\\\"b, c\" excluded\n"
+    );
+    assert!(text(&run_in(&dir, &["project"]).stdout).contains("\nExcluded:  \"a\\\"b, c\"\n"));
+}
+
+#[test]
+fn cmd_09_order_of_config_checks() {
+    let limit = vegapunk::manifest::MAX_BYTES;
+    // Too large comes before the form: a comment keeps the manifest readable.
+    let (_parent, dir) = named_dir("acme");
+    // 252 long paths: 127 bytes under the limit.
+    let mut paths = paths_for_size(limit);
+    paths.pop();
+    let canonical = vegapunk::manifest::render(&vegapunk::manifest::Manifest {
+        name: "acme".to_owned(),
+        layout: None,
+        exclude: paths,
+    });
+    tree(&dir, &[(MANIFEST_PATH, &format!("{canonical}# c\n"))]);
+    let output = run_in(&dir, &["config", "add", "exclude", &"y".repeat(250)]);
+    assert_eq!(output.status.code(), Some(2), "{}", text(&output.stderr));
+    assert!(text(&output.stderr).starts_with("error: the manifest would be "));
+    // The form comes before links.
+    let (_parent, dir) = initialized();
+    let manifest = dir.join(MANIFEST_PATH);
+    fs::write(&manifest, format!("{}# c\n", manifest_of(&dir))).unwrap();
+    fs::hard_link(&manifest, dir.join("alias.toml")).unwrap();
+    let output = run_in(&dir, &["config", "set", "layout", "single"]);
+    assert_runtime_error(&output);
+    assert!(
+        text(&output.stderr).contains("differs from the form"),
+        "{}",
+        text(&output.stderr)
+    );
+    // Links come before the temporary file.
+    let (_parent, dir) = initialized();
+    fs::hard_link(dir.join(MANIFEST_PATH), dir.join("alias.toml")).unwrap();
+    tree(&dir, &[(TEMPORARY, "x")]);
+    let output = run_in(&dir, &["config", "set", "layout", "single"]);
+    assert_runtime_error(&output);
+    assert!(
+        text(&output.stderr).starts_with("error: .vegapunk/project.toml has other hard links"),
+        "{}",
+        text(&output.stderr)
+    );
+    assert_eq!(fs::read(dir.join(TEMPORARY)).unwrap(), b"x");
+}
+
+#[test]
+fn s002_ini_03_size_before_existing_vegapunk() {
+    let (_parent, dir) = named_dir("acme");
+    tree(&dir, &[(".vegapunk/keep", "")]);
+    let mut args = vec!["init".to_owned()];
+    args.extend(
+        paths_for_size(vegapunk::manifest::MAX_BYTES + 1)
+            .into_iter()
+            .map(|path| format!("--exclude={path}")),
+    );
+    let output = run_in(&dir, &args.iter().map(String::as_str).collect::<Vec<_>>());
+    assert_eq!(output.status.code(), Some(2));
+    assert!(text(&output.stderr).starts_with("error: the manifest would be "));
+}
+
+#[test]
+fn s002_det_02_root_declaration_still_counts() {
+    let (_parent, dir) = named_dir("acme");
+    tree(
+        &dir,
+        &[
+            ("Cargo.toml", "[workspace]\nmembers = [\"a\", \"b\"]\n"),
+            ("a/Cargo.toml", "[package]\n"),
+            ("b/Cargo.toml", "[package]\n"),
+        ],
+    );
+    assert_success(&run_in(&dir, &["init"]));
+    assert!(text(&run_in(&dir, &["project"]).stdout).contains("\nLayout:    monorepo, detected"));
+    assert_success(&run_in(&dir, &["config", "add", "exclude", "a"]));
+    assert_success(&run_in(&dir, &["config", "add", "exclude", "b"]));
+    let stdout = text(&run_in(&dir, &["project"]).stdout);
+    assert!(
+        stdout.contains(
+            "\nLayout:    undecided: a workspace file is present, but projects were found in \
+             fewer than two directories\n"
+        ),
+        "{stdout}"
+    );
+}
+
+#[test]
+fn cmd_02_invalid_paths_are_usage_errors() {
+    let (_parent, dir) = initialized();
+    let before = snapshot(&dir);
+    let long = "a".repeat(256);
+    for (path, reason) in [
+        ("../x", "it has a . or .. component"),
+        ("/abs", "it starts with /"),
+        ("a//b", "it has an empty component"),
+        ("a/", "it ends with /"),
+        ("./a", "it has a . or .. component"),
+        ("a/./b", "it has a . or .. component"),
+        ("", "it is empty"),
+        (long.as_str(), "it is longer than 255 characters"),
+        ("a\tb", "it contains a control character"),
+    ] {
+        for action in ["add", "remove"] {
+            let output = run_in(&dir, &["config", action, "exclude", "--", path]);
+            assert_usage_error_without_changes(&output, &dir, &before);
+            let shown = path.replace('\t', "\\t");
+            assert_eq!(
+                text(&output.stderr),
+                format!("error: cannot exclude '{shown}': {reason}\n"),
+                "{action} {path:?}"
+            );
+        }
+    }
+    let output = vegapunk_in(&dir)
+        .args(["config", "add", "exclude"])
+        .arg(OsStr::from_bytes(b"f\xffo"))
+        .output()
+        .expect("the binary should start");
+    assert_usage_error_without_changes(&output, &dir, &before);
+    assert_eq!(
+        text(&output.stderr),
+        "error: cannot exclude 'f\u{fffd}o': it is not valid UTF-8\n"
+    );
+    assert_success(&run_in(
+        &dir,
+        &["config", "add", "exclude", &"é".repeat(255)],
+    ));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn cmd_08_unreadable_replacement_is_not_published() {
+    // An inherited ACL makes every new file in `.vegapunk` unreadable, while
+    // the existing manifest stays readable.
+    let (_parent, dir) = initialized();
+    let vegapunk = dir.join(".vegapunk");
+    let acl = |args: &[&str]| {
+        let status = Command::new("/bin/chmod")
+            .args(args)
+            .arg(&vegapunk)
+            .status()
+            .expect("chmod runs");
+        assert!(status.success(), "{args:?}");
+    };
+    acl(&["+a", "everyone deny read,file_inherit,only_inherit"]);
+    let before = manifest_of(&dir);
+    let output = run_in(&dir, &["config", "set", "layout", "single"]);
+    let left = fs::symlink_metadata(dir.join(TEMPORARY)).is_ok();
+    acl(&["-N"]);
+    assert_runtime_error(&output);
+    assert!(
+        text(&output.stderr).starts_with("error: could not read back .vegapunk/project.toml.tmp: "),
+        "{}",
+        text(&output.stderr)
+    );
+    assert_eq!(manifest_of(&dir), before);
+    assert!(!left);
+}
+
+#[test]
+fn cmd_08_failed_write_removes_the_temporary_file() {
+    // With a file-size limit of 0 and SIGXFSZ ignored, writing the temporary
+    // file fails with an ordinary error.
+    let (_parent, dir) = initialized();
+    let before = manifest_of(&dir);
+    let mut command = Command::new("/bin/sh");
+    command
+        .arg("-c")
+        .arg("trap '' XFSZ && ulimit -f 0 && exec \"$0\" config set layout single")
+        .arg(env!("CARGO_BIN_EXE_vegapunk"))
+        .env_clear()
+        .current_dir(&dir);
+    if std::env::var_os("LLVM_PROFILE_FILE").is_some() {
+        command.env("LLVM_PROFILE_FILE", "/dev/null");
+    }
+    let output = command.output().expect("the shell should start");
+    assert_runtime_error(&output);
+    let stderr = text(&output.stderr);
+    assert!(
+        stderr.starts_with("error: could not write .vegapunk/project.toml.tmp: "),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("was made"), "{stderr}");
+    assert_eq!(manifest_of(&dir), before);
+    assert!(fs::symlink_metadata(dir.join(TEMPORARY)).is_err());
+}
+
+#[test]
+fn cmd_03_change_in_effect_opens_nothing_for_writing() {
+    // With `.vegapunk` and the manifest read-only, any attempt to write fails.
+    if !permissions_apply() {
+        eprintln!("skipped: permissions do not stop this user (root?)");
+        return;
+    }
+    let (_parent, dir) = initialized();
+    fs::write(
+        dir.join(MANIFEST_PATH),
+        format!("{}# note\n", manifest_of(&dir)),
+    )
+    .unwrap();
+    let vegapunk = dir.join(".vegapunk");
+    fs::set_permissions(dir.join(MANIFEST_PATH), fs::Permissions::from_mode(0o444)).unwrap();
+    fs::set_permissions(&vegapunk, fs::Permissions::from_mode(0o555)).unwrap();
+    let outputs: Vec<Output> = [
+        &["config", "unset", "layout"][..],
+        &["config", "remove", "exclude", "x"],
+    ]
+    .iter()
+    .map(|args| run_in(&dir, args))
+    .collect();
+    fs::set_permissions(&vegapunk, fs::Permissions::from_mode(0o755)).unwrap();
+    for output in outputs {
+        assert_success(&output);
+        assert!(text(&output.stdout).starts_with("No change: "));
     }
 }

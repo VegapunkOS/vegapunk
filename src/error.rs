@@ -6,6 +6,7 @@
 use std::fmt;
 use std::io;
 
+use crate::files::Refusal;
 use crate::manifest::{self, Invalid, NameProblem};
 
 /// How a Vegapunk invocation ended. Each variant maps to one exit code.
@@ -60,13 +61,50 @@ pub enum Error {
         /// What is wrong with it.
         problem: NameProblem,
     },
+    /// An excluded directory given on the command line breaks 002-CFG-02.
+    InvalidExclude {
+        /// The path, escaped for display.
+        shown: String,
+        /// What is wrong with it.
+        problem: &'static str,
+    },
+    /// The manifest would be larger than Vegapunk reads (002-CFG-04).
+    TooLarge {
+        /// Its size, in bytes.
+        bytes: usize,
+    },
     /// Detection cannot decide the layout and `--layout` was not given
     /// (001-INI-03). Holds the full message, from `report::undecided`.
     LayoutUndecided(String),
     /// `init` found something named `.vegapunk` (001-INI-04).
     AlreadyExists,
     /// There is no manifest in the project directory (001-PRJ-04).
-    NoManifest,
+    NoManifest {
+        /// Whether `.vegapunk` exists without it (002-PRJ-03).
+        directory: bool,
+    },
+    /// Something is at the temporary file's path (002-CMD-05).
+    StaleTemporary,
+    /// The manifest differs from the form Vegapunk writes (002-CMD-04).
+    NotCanonical,
+    /// A change `config` will not make, with the edit to make by hand
+    /// (002-CMD-04, 002-CMD-06).
+    ByHand {
+        /// Why `config` will not make it.
+        cause: Box<Error>,
+        /// The same change, by hand.
+        edit: String,
+    },
+    /// The manifest cannot be replaced without changing its links, owner, or
+    /// group (002-CMD-06).
+    Unreplaceable(Refusal),
+    /// A failure after the manifest was replaced (002-CMD-08).
+    AfterChange {
+        /// What failed.
+        cause: Box<Error>,
+        /// Whether the change was flushed to disk.
+        durable: bool,
+    },
     /// The manifest breaks 001-MAN-01 to 001-MAN-04 (001-PRJ-05).
     InvalidManifest(Invalid),
     /// `.vegapunk` is not a directory, or the manifest is not a regular file (001-FS-01).
@@ -92,11 +130,20 @@ impl Error {
     #[must_use]
     pub const fn status(&self) -> Status {
         match self {
-            Self::Usage(_) | Self::InvalidName { .. } | Self::LayoutUndecided(_) => Status::Usage,
+            Self::Usage(_)
+            | Self::InvalidName { .. }
+            | Self::InvalidExclude { .. }
+            | Self::TooLarge { .. }
+            | Self::LayoutUndecided(_) => Status::Usage,
             Self::Output(_)
             | Self::Io { .. }
             | Self::AlreadyExists
-            | Self::NoManifest
+            | Self::NoManifest { .. }
+            | Self::StaleTemporary
+            | Self::NotCanonical
+            | Self::ByHand { .. }
+            | Self::Unreplaceable(_)
+            | Self::AfterChange { .. }
             | Self::InvalidManifest(_)
             | Self::WrongFileType { .. }
             | Self::LeftBehind { .. } => Status::Runtime,
@@ -124,14 +171,62 @@ impl fmt::Display for Error {
                  Choose a name with --name, for example: vegapunk init --name my-project\n",
                 problem.describe()
             ),
+            Self::InvalidExclude { shown, problem } => {
+                writeln!(f, "error: cannot exclude '{shown}': {problem}")
+            }
+            Self::TooLarge { bytes } => write!(
+                f,
+                "error: the manifest would be {bytes} bytes, more than the limit of {}\n\
+                 Exclude fewer directories, or shorter paths.\n",
+                manifest::MAX_BYTES
+            ),
             Self::LayoutUndecided(message) => f.write_str(message),
             Self::AlreadyExists => f.write_str(
                 "error: .vegapunk already exists, so init changed nothing\n\
                  If an earlier vegapunk init was interrupted, remove .vegapunk and run it again.\n",
             ),
-            Self::NoManifest => f.write_str(
+            Self::NoManifest { directory: false } => f.write_str(
                 "error: no Vegapunk project here: .vegapunk/project.toml was not found\n\
                  Run vegapunk init to create one.\n",
+            ),
+            Self::NoManifest { directory: true } => f.write_str(
+                "error: no Vegapunk project here: .vegapunk exists, but .vegapunk/project.toml \
+                 was not found\n\
+                 If an earlier vegapunk init was interrupted, remove .vegapunk and run vegapunk \
+                 init again.\n",
+            ),
+            Self::StaleTemporary => f.write_str(
+                "error: .vegapunk/project.toml.tmp already exists, so vegapunk config changed \
+                 nothing\n\
+                 If an earlier vegapunk command was interrupted, remove it and run the command \
+                 again.\n",
+            ),
+            Self::NotCanonical => writeln!(
+                f,
+                "error: {} differs from the form vegapunk writes, so vegapunk config will not \
+                 rewrite it\nRewriting it would lose its comments or formatting.",
+                manifest::PATH
+            ),
+            Self::ByHand { cause, edit } => writeln!(f, "{cause}Make the change by hand: {edit}"),
+            Self::Unreplaceable(Refusal::Links) => writeln!(
+                f,
+                "error: {} has other hard links, and replacing it would separate them",
+                manifest::PATH
+            ),
+            Self::Unreplaceable(Refusal::Owner) => writeln!(
+                f,
+                "error: {} belongs to another owner or group, and replacing it would change them",
+                manifest::PATH
+            ),
+            Self::AfterChange { cause, durable } => write!(
+                f,
+                "{cause}The change to {} was made{}.\nRunning the same command again is safe.\n",
+                manifest::PATH,
+                if *durable {
+                    ""
+                } else {
+                    ", but it may not survive a crash"
+                }
             ),
             Self::InvalidManifest(Invalid {
                 problem,
@@ -180,11 +275,18 @@ impl std::error::Error for Error {
         match self {
             Self::Usage(error) => Some(error),
             Self::Output(error) | Self::Io { source: error, .. } => Some(error),
-            Self::LeftBehind { cause, .. } => Some(cause.as_ref()),
+            Self::LeftBehind { cause, .. }
+            | Self::AfterChange { cause, .. }
+            | Self::ByHand { cause, .. } => Some(cause.as_ref()),
             Self::InvalidName { .. }
+            | Self::InvalidExclude { .. }
+            | Self::TooLarge { .. }
             | Self::LayoutUndecided(_)
             | Self::AlreadyExists
-            | Self::NoManifest
+            | Self::NoManifest { .. }
+            | Self::StaleTemporary
+            | Self::NotCanonical
+            | Self::Unreplaceable(_)
             | Self::InvalidManifest(_)
             | Self::WrongFileType { .. } => None,
         }
@@ -208,6 +310,86 @@ mod tests {
         assert_eq!(error.status(), Status::Usage);
         let source = std::error::Error::source(&error).expect("a source");
         assert!(source.downcast_ref::<clap::Error>().is_some());
+    }
+
+    #[test]
+    fn s002_prj_03_no_manifest_messages() {
+        assert_eq!(
+            Error::NoManifest { directory: false }.to_string(),
+            "error: no Vegapunk project here: .vegapunk/project.toml was not found\n\
+             Run vegapunk init to create one.\n"
+        );
+        assert_eq!(
+            Error::NoManifest { directory: true }.to_string(),
+            "error: no Vegapunk project here: .vegapunk exists, but .vegapunk/project.toml \
+             was not found\n\
+             If an earlier vegapunk init was interrupted, remove .vegapunk and run vegapunk \
+             init again.\n"
+        );
+    }
+
+    #[test]
+    fn cmd_05_stale_temporary_message() {
+        let error = Error::StaleTemporary;
+        assert_eq!(error.status(), Status::Runtime);
+        assert_eq!(
+            error.to_string(),
+            "error: .vegapunk/project.toml.tmp already exists, so vegapunk config changed nothing\n\
+             If an earlier vegapunk command was interrupted, remove it and run the command again.\n"
+        );
+    }
+
+    #[test]
+    fn cmd_06_refusal_messages() {
+        for (refusal, message) in [
+            (
+                Refusal::Links,
+                "error: .vegapunk/project.toml has other hard links, \
+                 and replacing it would separate them\n",
+            ),
+            (
+                Refusal::Owner,
+                "error: .vegapunk/project.toml belongs to another owner or group, \
+                 and replacing it would change them\n",
+            ),
+        ] {
+            let error = Error::Unreplaceable(refusal);
+            assert_eq!(error.status(), Status::Runtime);
+            assert_eq!(error.to_string(), message);
+        }
+    }
+
+    #[test]
+    fn cmd_08_after_change_messages() {
+        let sync = || {
+            Box::new(Error::Io {
+                action: "sync",
+                path: ".vegapunk".to_owned(),
+                source: io::Error::other("no"),
+            })
+        };
+        let error = Error::AfterChange {
+            cause: sync(),
+            durable: false,
+        };
+        assert_eq!(error.status(), Status::Runtime);
+        assert_eq!(
+            error.to_string(),
+            "error: could not sync .vegapunk: no\n\
+             The change to .vegapunk/project.toml was made, but it may not survive a crash.\n\
+             Running the same command again is safe.\n"
+        );
+        let error = Error::AfterChange {
+            cause: Box::new(Error::Output(io::Error::other("full"))),
+            durable: true,
+        };
+        assert_eq!(
+            error.to_string(),
+            "error: could not write output: full\n\
+             The change to .vegapunk/project.toml was made.\n\
+             Running the same command again is safe.\n"
+        );
+        assert!(std::error::Error::source(&error).is_some());
     }
 
     #[test]
@@ -274,9 +456,11 @@ mod tests {
 
     #[test]
     fn prj_04_no_manifest_suggests_init() {
-        assert_eq!(Error::NoManifest.status(), Status::Runtime);
+        for directory in [false, true] {
+            assert_eq!(Error::NoManifest { directory }.status(), Status::Runtime);
+        }
         assert_eq!(
-            Error::NoManifest.to_string(),
+            Error::NoManifest { directory: false }.to_string(),
             "error: no Vegapunk project here: .vegapunk/project.toml was not found\n\
              Run vegapunk init to create one.\n"
         );

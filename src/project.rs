@@ -2,14 +2,14 @@
 //! (Spec 001), coordinating the manifest, the filesystem, detection, and the
 //! report.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::io::Write;
 use std::path::Path;
 
 use crate::detect::{self, Detected};
 use crate::error::Error;
 use crate::files;
-use crate::manifest::{self, Layout, Manifest, NameProblem};
+use crate::manifest::{self, Change, Layout, Manifest, NameProblem};
 use crate::report::{self, Report};
 use crate::text::escape;
 
@@ -20,6 +20,8 @@ pub struct InitOptions {
     pub name: Option<OsString>,
     /// `--layout`, if given.
     pub layout: Option<Layout>,
+    /// Every `--exclude`, in the order given.
+    pub exclude: Vec<OsString>,
     /// `--json`.
     pub json: bool,
 }
@@ -35,24 +37,28 @@ pub struct InitOptions {
 /// creation or a failed write of the report.
 pub fn init(root: &Path, options: &InitOptions, stdout: &mut dyn Write) -> Result<(), Error> {
     let name = project_name(root, options.name.as_ref())?;
+    let exclude = exclude_paths(&options.exclude)?;
+    let contents = within_limit(manifest::render(&Manifest {
+        name: name.clone(),
+        layout: options.layout,
+        exclude: exclude.clone(),
+    }))?;
     files::ensure_absent(root)?;
-    let detection = detect::analyze(&files::walk(root, &files::LIMITS)?);
+    let detection = detect::analyze(&files::walk(root, &files::LIMITS, &exclude)?);
     if options.layout.is_none() && matches!(detection.layout, Detected::Ambiguous(_)) {
         let repeated = options.name.as_ref().map(|_| name.as_str());
         return Err(Error::LayoutUndecided(report::undecided(
             &detection,
             repeated,
+            &exclude,
             options.json,
         )));
     }
-    let contents = manifest::render(&Manifest {
-        name: name.clone(),
-        layout: options.layout,
-    });
     let report = Report {
         name: &name,
         layout: report::layout_view(options.layout, &detection),
         detection: &detection,
+        exclude: &exclude,
     };
     let output = if options.json {
         report::json(&report)
@@ -73,6 +79,46 @@ pub fn init(root: &Path, options: &InitOptions, stdout: &mut dyn Write) -> Resul
             },
         }),
     }
+}
+
+/// Every `--exclude`, checked in the order given, then sorted and each kept
+/// once (002-INI-01).
+fn exclude_paths(given: &[OsString]) -> Result<Vec<String>, Error> {
+    let mut paths = given
+        .iter()
+        .map(|path| exclude_path(path))
+        .collect::<Result<Vec<_>, _>>()?;
+    paths.sort_unstable();
+    paths.dedup();
+    Ok(paths)
+}
+
+/// An excluded directory from the command line: UTF-8 and valid under
+/// 002-CFG-02.
+///
+/// # Errors
+///
+/// [`Error::InvalidExclude`], a usage error.
+pub fn exclude_path(path: &OsStr) -> Result<String, Error> {
+    let invalid = |problem| Error::InvalidExclude {
+        shown: escape(&path.to_string_lossy()),
+        problem,
+    };
+    let text = path
+        .to_str()
+        .ok_or_else(|| invalid("it is not valid UTF-8"))?;
+    manifest::validate_exclude(text).map_err(|problem| invalid(problem.describe()))?;
+    Ok(text.to_owned())
+}
+
+/// A rendered manifest, if Vegapunk can read it back (002-CFG-04).
+fn within_limit(contents: String) -> Result<String, Error> {
+    if contents.len() > manifest::MAX_BYTES {
+        return Err(Error::TooLarge {
+            bytes: contents.len(),
+        });
+    }
+    Ok(contents)
 }
 
 /// The name from `--name`, or else the directory's name (001-INI-02).
@@ -107,11 +153,12 @@ fn project_name(root: &Path, given: Option<&OsString>) -> Result<String, Error> 
 pub fn show(root: &Path, json: bool, stdout: &mut dyn Write) -> Result<(), Error> {
     let bytes = files::read_manifest(root)?;
     let manifest = manifest::parse(&bytes).map_err(Error::InvalidManifest)?;
-    let detection = detect::analyze(&files::walk(root, &files::LIMITS)?);
+    let detection = detect::analyze(&files::walk(root, &files::LIMITS, &manifest.exclude)?);
     let report = Report {
         name: &manifest.name,
         layout: report::layout_view(manifest.layout, &detection),
         detection: &detection,
+        exclude: &manifest.exclude,
     };
     let output = if json {
         report::json(&report)
@@ -119,6 +166,53 @@ pub fn show(root: &Path, json: bool, stdout: &mut dyn Write) -> Result<(), Error
         report::text(&report)
     };
     report::write(stdout, &output)
+}
+
+/// A refusal of `config`, with the change to make by hand (002-CMD-04,
+/// 002-CMD-06), also when its temporary file could not be removed. Any other
+/// error is returned as it is.
+fn with_edit(error: Error, change: &Change) -> Error {
+    match error {
+        Error::NotCanonical | Error::Unreplaceable(_) => Error::ByHand {
+            cause: Box::new(error),
+            edit: change.by_hand(),
+        },
+        Error::LeftBehind { cause, left } => Error::LeftBehind {
+            cause: Box::new(with_edit(*cause, change)),
+            left,
+        },
+        other => other,
+    }
+}
+
+/// `vegapunk config`: makes one change to the manifest of the current
+/// directory, in the order of checks of 002-CMD-09.
+///
+/// # Errors
+///
+/// A missing or invalid manifest, as for `vegapunk project`; a manifest that
+/// would be too large; [`Error::ByHand`] for a manifest that is not canonical
+/// or cannot be replaced; the errors of [`files::replace_manifest`]; and
+/// [`Error::AfterChange`] if the success line cannot be written.
+pub fn config(root: &Path, change: &Change, stdout: &mut dyn Write) -> Result<(), Error> {
+    let bytes = files::read_manifest(root)?;
+    let current = manifest::parse(&bytes).map_err(Error::InvalidManifest)?;
+    let Some(next) = current.apply(change) else {
+        return report::write(stdout, &format!("No change: {}\n", change.in_effect()));
+    };
+    let contents = within_limit(manifest::render(&next))?;
+    if !manifest::is_canonical(&bytes, &current) {
+        return Err(with_edit(Error::NotCanonical, change));
+    }
+    files::replace_manifest(root, contents.as_bytes()).map_err(|error| with_edit(error, change))?;
+    report::write(
+        stdout,
+        &format!("Updated {}: {}\n", manifest::PATH, change.done()),
+    )
+    .map_err(|cause| Error::AfterChange {
+        cause: Box::new(cause),
+        durable: true,
+    })
 }
 
 #[cfg(test)]
@@ -146,6 +240,68 @@ mod tests {
         fn flush(&mut self) -> io::Result<()> {
             Ok(())
         }
+    }
+
+    #[test]
+    fn cmd_08_failing_writer_after_the_change() {
+        let dir = tempfile::tempdir().unwrap();
+        init(dir.path(), &named("acme"), &mut Vec::new()).unwrap();
+        let error = config(
+            dir.path(),
+            &Change::SetLayout(Layout::Single),
+            &mut FailsAfter(0),
+        )
+        .unwrap_err();
+        assert!(
+            matches!(error, Error::AfterChange { durable: true, .. }),
+            "{error:?}"
+        );
+        let manifest = fs::read(dir.path().join(".vegapunk/project.toml")).unwrap();
+        assert_eq!(
+            manifest::parse(&manifest).map(|manifest| manifest.layout),
+            Ok(Some(Layout::Single))
+        );
+        // A no-op that cannot report itself changed nothing, so it is an
+        // ordinary output error.
+        let error = config(
+            dir.path(),
+            &Change::SetLayout(Layout::Single),
+            &mut FailsAfter(0),
+        )
+        .unwrap_err();
+        assert!(matches!(error, Error::Output(_)), "{error:?}");
+    }
+
+    #[test]
+    fn cmd_06_refusals_carry_the_edit() {
+        let change = Change::SetLayout(Layout::Single);
+        let edit = "in the project table, set layout = \"single\"";
+        match with_edit(Error::Unreplaceable(files::Refusal::Owner), &change) {
+            Error::ByHand { cause, edit: given } => {
+                assert!(matches!(*cause, Error::Unreplaceable(_)));
+                assert_eq!(given, edit);
+            }
+            other => assert!(matches!(other, Error::ByHand { .. }), "{other:?}"),
+        }
+        // A refusal whose temporary file could not be removed keeps the edit.
+        let left = Error::LeftBehind {
+            cause: Box::new(Error::Unreplaceable(files::Refusal::Owner)),
+            left: vec![".vegapunk/project.toml.tmp".to_owned()],
+        };
+        let shown = with_edit(left, &change).to_string();
+        assert!(
+            shown.contains(&format!("Make the change by hand: {edit}\n")),
+            "{shown}"
+        );
+        assert!(
+            shown.ends_with("left behind: .vegapunk/project.toml.tmp\n"),
+            "{shown}"
+        );
+        // Other errors pass unchanged.
+        assert!(matches!(
+            with_edit(Error::StaleTemporary, &change),
+            Error::StaleTemporary
+        ));
     }
 
     /// Accepts everything, then fails to flush.
@@ -176,8 +332,7 @@ mod tests {
     fn named(name: &str) -> InitOptions {
         InitOptions {
             name: Some(name.into()),
-            layout: None,
-            json: false,
+            ..InitOptions::default()
         }
     }
 
@@ -222,6 +377,7 @@ mod tests {
             manifest::render(&manifest::Manifest {
                 name: "acme".to_owned(),
                 layout: None,
+                exclude: Vec::new(),
             })
         );
     }
@@ -262,9 +418,8 @@ mod tests {
         let root = dir.path().join("Mi proyecto");
         fs::create_dir(&root).unwrap();
         let options = InitOptions {
-            name: None,
             layout: Some(Layout::Single),
-            json: false,
+            ..InitOptions::default()
         };
         init(&root, &options, &mut Vec::new()).unwrap();
         let written = fs::read_to_string(root.join(".vegapunk/project.toml")).unwrap();
@@ -298,9 +453,7 @@ mod tests {
         let error = init(
             Path::new("/"),
             &InitOptions {
-                name: None,
-                layout: None,
-                json: false,
+                ..InitOptions::default()
             },
             &mut Vec::new(),
         )

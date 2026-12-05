@@ -8,8 +8,9 @@ This document describes the behavior of the `vegapunk` binary as it is implement
 |---|---|
 | `vegapunk init` | Makes the current directory a Vegapunk project: creates `.vegapunk/project.toml` and prints the project report. |
 | `vegapunk project` | Shows the project in the current directory: its manifest and what Vegapunk detects. Changes nothing. |
+| `vegapunk config` | Changes one decision in the manifest: the layout, or an excluded directory. |
 
-Both commands work in the current directory only. Neither looks for a project in parent directories. The manifest and the detection rules are described in [docs/project.md](project.md).
+Every command works in the current directory only. None looks for a project in parent directories. The manifest and the detection rules are described in [docs/project.md](project.md).
 
 Before a command, Vegapunk accepts two options:
 
@@ -37,16 +38,19 @@ Usage: vegapunk init [OPTIONS]
 Options:
       --name <NAME>      The project name [default: the directory's name]
       --layout <LAYOUT>  Record the layout instead of detecting it [possible values: single, monorepo]
+      --exclude <PATH>   Do not detect inside this directory (repeatable)
       --json             Print the report as one JSON object
   -h, --help             Print help
 ```
 
-`init` checks, in this order, and stops at the first problem:
+After the arguments are parsed (exit code 2) and the current directory is read (exit code 3), `init` checks, in this order, and stops at the first problem:
 
 1. **The project name**, from `--name` or else the name of the current directory. It must follow the [name rules](project.md#keys). A name that breaks them, or a directory name that is not valid UTF-8, is a usage error (exit code 2) whose message suggests `--name`. Use `--name=-x` for a name that starts with `-`.
-2. **Nothing named `.vegapunk` exists** in the current directory: no directory, file, or symbolic link. Otherwise `init` changes nothing and exits with code 3.
-3. **The current directory can be listed.** Otherwise exit code 3.
-4. **The layout is settled.** `--layout single` or `--layout monorepo` is a decision, and the manifest records it. Without it, detection decides when the files settle the question, and that observation is not recorded. When there are no projects yet, as in an empty directory, there is nothing to decide, and the manifest has no layout. Otherwise `init` writes nothing, explains on standard error what it found, and exits with code 2, as for a missing required argument:
+2. **Each excluded directory,** from `--exclude`, in the order given. It must follow the [exclusion rules](project.md#excluded-directories); the first invalid one is a usage error (exit code 2): `error: cannot exclude '<path>': <reason>`. A path given twice is recorded once. Use `--exclude=-x` for a path that starts with `-`.
+3. **The manifest fits in 64 KiB.** Otherwise it is a usage error, and nothing is created.
+4. **Nothing named `.vegapunk` exists** in the current directory: no directory, file, or symbolic link. Otherwise `init` changes nothing and exits with code 3.
+5. **The current directory can be listed.** Otherwise exit code 3. Detection skips the excluded directories.
+6. **The layout is settled.** `--layout single` or `--layout monorepo` is a decision, and the manifest records it. Without it, detection decides when the files settle the question, and that observation is not recorded. When there are no projects yet, as in an empty directory, there is nothing to decide, and the manifest has no layout. Otherwise `init` writes nothing, explains on standard error what it found, and exits with code 2, as for a missing required argument:
 
 ```
 error: cannot tell whether this directory is one project or a monorepo
@@ -56,16 +60,18 @@ Projects were found in more than one directory, and no workspace file declares t
 Answer with one of:
   vegapunk init --layout monorepo
   vegapunk init --layout single
+Or exclude directories that are not part of the project, such as test fixtures:
+  vegapunk init --exclude <directory>
 ```
 
-The suggested commands repeat `--name` and `--json` when they were given. The other reasons are a workspace file with projects in fewer than two directories, and an incomplete detection, which lists its gaps.
+The suggested commands repeat `--name`, the excluded directories, sorted and each once, and `--json` when they were given, each value quoted for a POSIX shell. The other reasons are a workspace file with projects in fewer than two directories, and an incomplete detection, which lists its gaps.
 
 Then `init` creates the directory `.vegapunk` and the file `.vegapunk/project.toml`, and nothing else. It writes the manifest to a temporary file and renames it, so `project.toml` is never partially written, and it flushes the file and both directories to disk before it reports success. It prints `Created .vegapunk/project.toml`, an empty line, and the [text report](#text-report); with `--json`, it prints only the [JSON report](#json-report).
 
 `init` is all or nothing:
 
 - If any step fails after `.vegapunk` was created, including writing the report, `init` removes what it created, reports the cause, and exits with code 3. If the removal fails too, the message names what was left. Standard output may already hold part of the report, so check the exit code before using it.
-- If `init` is killed, `.vegapunk` may remain without a manifest, with a temporary file, or with a complete manifest, but never with a partial one. The next `init` refuses and says to remove `.vegapunk`.
+- If `init` is killed, `.vegapunk` may remain without a manifest, with a temporary file, or with a complete manifest, but never with a partial one. The next `init` refuses and says to remove `.vegapunk`, and `vegapunk project` and `vegapunk config` say the same when `.vegapunk` has no manifest.
 - A reader that closes standard output early is not a failure: the manifest stays, and `init` exits with code 0.
 
 ### `vegapunk project`
@@ -82,13 +88,67 @@ Options:
 
 It fails with exit code 3 when:
 
-- there is no manifest. The message suggests `vegapunk init`.
+- there is no manifest. The message suggests `vegapunk init`, or, when `.vegapunk` exists without a manifest, removing `.vegapunk` after an interrupted `init`.
 - `.vegapunk` is not a directory, or `.vegapunk/project.toml` is not a regular file. Symbolic links, FIFOs, and devices are refused without being opened.
 - the manifest is invalid. The message names the file, the line and column when they are known, and the problem, and never reproduces a line of the manifest:
 
 ```
 error: invalid manifest .vegapunk/project.toml:1:10: schema 1 is not supported; this version reads schema 0
 ```
+
+### `vegapunk config`
+
+```
+Usage: vegapunk config <COMMAND>
+
+Commands:
+  set     Decide the layout
+  unset   Leave the layout undecided
+  add     Exclude a directory from detection
+  remove  Stop excluding a directory
+
+Options:
+  -h, --help  Print help
+```
+
+| Command | Change |
+|---|---|
+| `vegapunk config set layout <single\|monorepo>` | Records the layout. |
+| `vegapunk config unset layout` | Removes the recorded layout, so detection decides again. |
+| `vegapunk config add exclude <PATH>` | Excludes a directory from detection. |
+| `vegapunk config remove exclude <PATH>` | Stops excluding it. |
+
+Each command makes one change to `.vegapunk/project.toml` in the current directory, following [ADR-005](adr/005-manifest-updates.md). `<PATH>` follows the [exclusion rules](project.md#excluded-directories); give a path that starts with `-` after `--`, as in `vegapunk config add exclude -- -x`. `vegapunk config` alone prints its help on standard error and exits with code 2. `config` has no `--json`: its one line and its exit code are its whole result, and `vegapunk project --json` shows the decisions.
+
+`config` checks, in this order, and stops at the first problem:
+
+1. **The arguments.** An unknown command, key, or layout, or a missing argument, is a usage error (exit code 2) reported by the argument parser.
+2. **The path,** for `add` and `remove`. A path that breaks the exclusion rules is a usage error: `error: cannot exclude '<path>': <reason>`. This comes before the manifest is read, so the exit code does not depend on the directory.
+3. **The current directory and the manifest,** as for [`vegapunk project`](#vegapunk-project): a missing or invalid manifest, or a `.vegapunk` or manifest of the wrong type, is exit code 3.
+4. **Whether the change is already in effect.** If it is, `config` writes nothing, prints `No change:` and the reason, such as `No change: "examples" is already excluded`, and exits with code 0. This holds whatever the manifest looks like.
+5. **The size.** A manifest that would be larger than 64 KiB is a usage error, and nothing changes.
+6. **The form of the manifest.** `config` rewrites only a canonical manifest: exactly the bytes Vegapunk writes for its decisions. A comment or any other difference in formatting makes it refuse with exit code 3, because rewriting would lose that difference. The message gives the change to make by hand, worded by table and key so that it applies to any valid TOML form:
+
+```
+error: .vegapunk/project.toml differs from the form vegapunk writes, so vegapunk config will not rewrite it
+Rewriting it would lose its comments or formatting.
+Make the change by hand: in the project table, set layout = "single"
+```
+
+7. **Links.** `config` refuses, with the same edit by hand and exit code 3, a manifest that has other hard links, because replacing it would separate them.
+8. **The temporary file.** If anything exists at `.vegapunk/project.toml.tmp`, `config` changes and removes nothing, says to remove it if an earlier command was interrupted, and exits with code 3.
+9. **Owner and group.** `config` creates the temporary file and refuses, with the edit by hand and exit code 3, a manifest whose owner or group differs from the new file's, because replacing it would change them. It removes the temporary file first.
+
+Then it writes the new manifest to `.vegapunk/project.toml.tmp`, gives it the manifest's read, write, and execute bits before writing, flushes it, opens it for reading, renames it onto `project.toml`, flushes `.vegapunk`, and prints one line, such as `Updated .vegapunk/project.toml: "examples" excluded`. Setuid, setgid, and sticky bits, access control lists, extended attributes, and file flags of the old manifest are not kept. Access rules the new file gets from `.vegapunk`, such as an inherited access control list, apply to it; if they leave it unreadable, `config` refuses before the rename, with `error: could not read back .vegapunk/project.toml.tmp`.
+
+A failure says that the change was made when it was; a failure that does not say so changed nothing:
+
+- **Before the rename,** the manifest is unchanged and the temporary file is removed. If it cannot be removed, the message names it, and every later `config` that would write reports it until it is removed. A change already in effect still succeeds.
+- **After the rename,** if `.vegapunk` cannot be flushed to disk or the success line cannot be written, `config` exits with code 3 and adds that the change was made, and, in the first case, that it may not survive a crash.
+
+Running the same command again is always safe: it makes at most the one change asked for. After a failure after the rename, it reports the change in effect. After a refusal, it refuses again until the cause, such as a comment, a hard link, another group, or a temporary file left behind, is removed. If `config` is killed while writing, by a signal or a file-size limit, the manifest is the old one or the new one, never partial, and the temporary file may remain.
+
+`config` takes no lock. Like every command, it assumes that nothing else changes the project directory while it runs, including another `vegapunk config`: two that overlap can lose one change.
 
 ## Reports
 
@@ -112,7 +172,8 @@ Components:
 Detection: complete
 ```
 
-- **Layout** is one of: a layout `recorded in .vegapunk/project.toml`; a layout `detected from` its evidence; `undecided: no projects found yet, nothing to decide`; or `undecided:` with the reason, followed by how to record a decision in the manifest.
+- **Layout** is one of: a layout `recorded in .vegapunk/project.toml`; a layout `detected from` its evidence; `undecided: no projects found yet, nothing to decide`; or `undecided:` with the reason, followed by the `vegapunk config` commands that decide it.
+- **Excluded** lists the excluded directories, each in double quotes with `"` and `\` escaped, when there are any.
 - **Components** lists each component with its technologies and the files that prove them. Files matched by a pattern, such as `*.tf`, are shortened to the first with the count of the others. Without markers, the line reads `Components: none detected`.
 - **Detection** is `complete`, or `incomplete` followed by one line per gap: `stopped at 100,000 entries in: <directory>`, `could not read: <path>`, `too large to read: <file>`, or `could not parse: <file>`.
 
@@ -131,6 +192,7 @@ One JSON object, indented with two spaces, followed by a newline. Every key is a
 | `layout.evidence` | The files that prove a detected layout: the workspace declarations of a monorepo, or the project markers of a single project. Empty for a decision. |
 | `layout.undecided` | `null` when there is a layout. Otherwise `"no_projects"`, `"several_projects"`, `"declared_without_projects"`, or `"incomplete"`. |
 | `components` | Each component as `{ "path", "technologies": [{ "name", "evidence": [...] }] }`. |
+| `detection.excluded` | The excluded directories, sorted; `[]` when there are none. |
 | `detection.complete` | `true` exactly when `detection.gaps` is empty. |
 | `detection.gaps` | Each gap as `{ "kind", "path" }`, where `kind` is `"entry_limit"`, `"unreadable"`, `"too_large"`, or `"unparsable"`. |
 
@@ -141,7 +203,7 @@ Components are sorted by path, with `.` first, and every other list is sorted to
 - Requested output (help, version, reports) goes to standard output. Diagnostics go to standard error. `--json` changes standard output only; diagnostics stay plain text.
 - Output never contains ANSI escape sequences, whatever the terminal or environment variables such as `CLICOLOR_FORCE`. Control characters from arguments or from the repository, newline and tab included, are shown escaped in text, for example `\n` or `\u{1b}`, so an argument such as `"$(printf -- '--help=\nerror: forged')"` cannot add a line to a diagnostic. JSON escapes them as JSON requires.
 - If the reader closes standard output early, for example `vegapunk --help | head -1`, Vegapunk stops writing and exits with code 0 without printing anything.
-- If writing to standard output fails for any other reason, such as a full disk, Vegapunk prints `error: could not write output: <cause>` to standard error and exits with code 3. `init` then removes what it created.
+- If writing to standard output fails for any other reason, such as a full disk, Vegapunk prints `error: could not write output: <cause>` to standard error and exits with code 3. `init` then removes what it created; `config` keeps its change and says so.
 - **Known limitation:** if standard output is not open for writing, because it is closed (`vegapunk --help >&-`) or opened read-only (`vegapunk --help 1</dev/null`), the output is lost and Vegapunk exits with 0 without a message. The Rust standard library treats a closed standard output as a discarded stream. For `init`, the manifest is still created.
 
 ## Environment
@@ -158,8 +220,8 @@ Decided in [ADR-003](adr/003-exit-code-contract.md). Defined in one place in the
 |---|---|---|---|
 | 0 | Success | The command did what was asked. | Yes |
 | 1 | Negative outcome | The command ran correctly but its result is negative, for example a check failed. | No, reserved |
-| 2 | Usage error | The invocation is invalid. Retrying it unchanged will not help. | Yes: an unknown or invalid argument, an invalid project name given by `--name` or taken from the directory, and a layout `init` cannot decide. |
-| 3 | Runtime error | Vegapunk could not complete the operation. Retrying may help once the cause is fixed. | Yes: an existing `.vegapunk` during `init`; a missing or invalid manifest, an invalid name inside it included; a `.vegapunk` or manifest of the wrong file type; a current directory that cannot be read or listed; and failed reads or writes. |
+| 2 | Usage error | The invocation is invalid. Retrying it unchanged will not help. | Yes: an unknown or invalid argument, an invalid project name given by `--name` or taken from the directory, an invalid excluded directory, a manifest that would be larger than 64 KiB, and a layout `init` cannot decide. |
+| 3 | Runtime error | Vegapunk could not complete the operation. Retrying may help once the cause is fixed. | Yes: an existing `.vegapunk` during `init`; a missing or invalid manifest, an invalid name inside it included; a `.vegapunk` or manifest of the wrong file type; a current directory that cannot be read or listed; a manifest `config` will not replace, because it is not canonical, has other hard links, or has another owner or group; anything at `.vegapunk/project.toml.tmp`; and failed reads or writes, including those after `config` made its change, which the message reports. |
 | 101 | Panic | A defect in Vegapunk. Never part of normal operation; please report it. | Must never happen |
 
 Codes 4–63 are reserved. A new meaning must be documented here, through an ADR, before any release emits it. Vegapunk exits with no codes other than those listed above.

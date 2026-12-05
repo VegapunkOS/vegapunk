@@ -1,8 +1,8 @@
 # Vegapunk projects
 
-A Vegapunk project is a directory that contains the file `.vegapunk/project.toml`, the manifest. `vegapunk init` creates it, and `vegapunk project` reads it ([docs/cli.md](cli.md)). This document defines the manifest format and the rules Vegapunk uses to detect what a project is made of.
+A Vegapunk project is a directory that contains the file `.vegapunk/project.toml`, the manifest. `vegapunk init` creates it, `vegapunk project` reads it, and `vegapunk config` changes it ([docs/cli.md](cli.md)). This document defines the manifest format and the rules Vegapunk uses to detect what a project is made of.
 
-The decisions behind this format are recorded in [ADR-004](adr/004-project-manifest.md).
+The decisions behind this format are recorded in [ADR-004](adr/004-project-manifest.md), and the rule for changing a manifest in [ADR-005](adr/005-manifest-updates.md).
 
 ## Manifest
 
@@ -22,6 +22,20 @@ schema = 0
 name = "acme"
 ```
 
+With a recorded layout and two excluded directories, as `vegapunk init --layout single --exclude examples --exclude tests/fixtures` writes it:
+
+```toml
+# Vegapunk project manifest. Format: docs/project.md in the Vegapunk repository.
+schema = 0
+
+[project]
+name = "acme"
+layout = "single"
+
+[detection]
+exclude = ["examples", "tests/fixtures"]
+```
+
 ### Keys
 
 | Key | Required | Value |
@@ -29,18 +43,27 @@ name = "acme"
 | `schema` | Yes | The integer `0`. See [compatibility](#compatibility). |
 | `project.name` | Yes | The project name: 1 to 100 characters, no control characters, no leading or trailing whitespace. |
 | `project.layout` | No | `"single"` (one project) or `"monorepo"` (several projects in one repository). Present only when someone decided it. |
+| `detection.exclude` | No | The [excluded directories](#excluded-directories): an array of strings, each listed once. |
 
-Any other key or table, at any level, makes the manifest invalid. A typo is reported instead of being ignored, and a new key always means a new schema.
+`project` and `detection` must be tables, in either TOML form: `[project]` or `project = { ... }`. Any other key or table, at any level, makes the manifest invalid. A typo is reported instead of being ignored. A new key means a new schema once that schema has been released; schema 0 is first released with Vegapunk 0.1, `detection.exclude` included ([ADR-005](adr/005-manifest-updates.md) rule 7).
 
 ### Decisions only
 
-The manifest records what a person, or an agent acting for one, decided: the name, and the layout when it was decided. What Vegapunk can detect from the repository, such as technologies, components, and a detected layout, is recomputed by every command and never written to the manifest, so it cannot go stale.
+The manifest records what a person, or an agent acting for one, decided: the name, the layout when it was decided, and the excluded directories. What Vegapunk can detect from the repository, such as technologies, components, and a detected layout, is recomputed whenever a command shows the project, and never written to the manifest, so it cannot go stale.
 
 The manifest and everything under `.vegapunk/` never contain secrets, credentials, operational state, logs, or evidence.
 
-Vegapunk never rewrites a manifest as a side effect. No command changes an existing manifest yet; edit it by hand. For example, to record a layout that detection cannot decide, add `layout = "monorepo"` or `layout = "single"` under `[project]`.
+The same decisions always produce the same bytes, the **canonical** form: keys in a fixed order, excluded directories sorted by bytes, and no `[detection]` table when nothing is excluded. So `vegapunk init` is reproducible.
 
-The same decisions always produce the same bytes, so `vegapunk init` is reproducible.
+### Changing decisions
+
+Vegapunk never rewrites a manifest as a side effect. `vegapunk config` changes one decision on request ([docs/cli.md](cli.md#vegapunk-config)):
+
+- A change already in effect writes nothing and succeeds.
+- Any other change rewrites the manifest only if it is canonical. A manifest with comments or other formatting is never rewritten: `config` refuses and gives the change to make by hand.
+- The new manifest replaces the old one through a temporary file and a rename, with the same read, write, and execute bits, and only if Vegapunk can read it back. A manifest with other hard links, or with another owner or group, is refused.
+
+The manifest can still be edited by hand. It stays valid as long as it follows the keys above; it stops being canonical as soon as it differs from the form Vegapunk writes.
 
 ### Errors
 
@@ -147,9 +170,25 @@ The first matching row decides:
 
 A layout recorded in the manifest always wins over detection. Detection does not warn when they disagree.
 
+### Excluded directories
+
+`detection.exclude` lists directories that are not part of the project, such as test fixtures and examples, so that their markers do not become components or make the layout undecided. Record them with `vegapunk init --exclude <directory>` or `vegapunk config add exclude <directory>`.
+
+An excluded directory is a path relative to the project directory:
+
+- 1 to 255 characters, with components separated by `/`;
+- no leading or trailing `/`, no empty component (`a//b`), and no `.` or `..` component;
+- no control characters.
+
+A manifest that breaks these rules, or lists a path twice, is invalid, and the message gives the position of the path.
+
+Detection never enters an excluded directory. Its entry still counts once against the entry limit in its parent, as a skipped directory's does, and nothing below it counts or can be a gap. Paths are compared byte for byte, as [names](#names) are: `Tests/fixtures` does not exclude `tests/fixtures`, even on a case-insensitive filesystem.
+
+Excluding a path that does not exist, that is a file, or that detection already skips, such as `node_modules` or a hidden directory, has no effect and is not an error. Exclusion applies to directories only, so a root file such as `Cargo.toml` is read as before even if its name is excluded. A workspace declaration in a root file also still counts: excluding its members can leave the layout undecided, and `vegapunk config set layout` then decides it.
+
 ### Limits and gaps
 
-- Detection examines at most **100,000** directory entries. Every listed entry counts, hidden and skipped ones included, and so do the entries of a directory that fails partway. It reads one entry more to learn that a directory goes past the limit. The project's own `.vegapunk` does not count, so `vegapunk project` sees the same budget as the `vegapunk init` that created it.
+- Detection examines at most **100,000** directory entries. Every listed entry counts, hidden and skipped ones included, and so do the entries of a directory that fails partway. It reads one entry more to learn that a directory goes past the limit. The project's own `.vegapunk` does not count, so `vegapunk project` sees the same budget as the `vegapunk init` that created it. Only that exact name is exempt: on a case-insensitive filesystem, a directory listed as `.Vegapunk` counts as one entry.
 - It reads at most **1 MiB** from a file whose contents it checks, plus one byte to tell a larger file.
 
 A limit never fails a command. Detection is **incomplete**, and the report names each gap, when something could hide a project marker or a workspace declaration:
@@ -169,4 +208,4 @@ A directory that reaches the limit or cannot be listed completely contributes no
 ### Known gaps
 
 - Maven modules, Gradle multi-project builds, and Deno workspaces are not workspace declarations, because recognizing them needs their contents parsed. When their modules have their own build files, as usual, the layout is undecided until it is answered. A Gradle build whose subprojects have no build file of their own is reported as `single`.
-- Test fixtures and examples count as components, so they can make the layout undecided. Answering once with `vegapunk init --layout`, or adding `layout` to the manifest, settles it.
+- Test fixtures and examples count as components unless they are [excluded](#excluded-directories), so they can make the layout undecided. Excluding them, or deciding the layout with `vegapunk init --layout` or `vegapunk config set layout`, settles it.

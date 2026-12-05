@@ -20,6 +20,27 @@ pub fn escape(text: &str) -> String {
     escaped
 }
 
+/// `text` in double quotes, with `"` and `\\` escaped by a backslash and
+/// every control character escaped as by [`escape`], so that a list of
+/// quoted paths cannot be misread (002-PRJ-01).
+#[must_use]
+pub fn quoted(text: &str) -> String {
+    let mut quoted = String::with_capacity(text.len() + 2);
+    quoted.push('"');
+    for character in text.chars() {
+        if character == '"' || character == '\\' {
+            quoted.push('\\');
+            quoted.push(character);
+        } else if character.is_control() {
+            quoted.extend(character.escape_default());
+        } else {
+            quoted.push(character);
+        }
+    }
+    quoted.push('"');
+    quoted
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -30,6 +51,12 @@ mod tests {
             escape("a\nb\tc\u{1b}d\u{9b}e\u{7f}"),
             "a\\nb\\tc\\u{1b}d\\u{9b}e\\u{7f}"
         );
+    }
+
+    #[test]
+    fn s002_prj_01_quoted_escapes_quotes_backslashes_and_controls() {
+        assert_eq!(quoted("a, b"), "\"a, b\"");
+        assert_eq!(quoted("a\"b\\c\u{1b}é"), "\"a\\\"b\\\\c\\u{1b}é\"");
     }
 
     #[test]

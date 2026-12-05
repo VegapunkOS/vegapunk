@@ -4,10 +4,12 @@
 //! This module does no I/O. Reading the file is `files`' job; this module
 //! turns its bytes into a [`Manifest`] or an [`Invalid`] diagnostic.
 
+use std::collections::BTreeSet;
+
 use serde::Deserialize;
 use toml::Spanned;
 
-use crate::text::escape;
+use crate::text::{escape, quoted};
 
 /// The schema this version of Vegapunk reads and writes (001-MAN-02).
 pub const SCHEMA: i64 = 0;
@@ -58,6 +60,8 @@ pub struct Manifest {
     pub name: String,
     /// The layout, present only when someone decided it.
     pub layout: Option<Layout>,
+    /// The excluded directories, sorted by bytes, each once (002-CFG-01).
+    pub exclude: Vec<String>,
 }
 
 /// Why a project name is not valid (001-MAN-03, 001-INI-02).
@@ -111,6 +115,169 @@ pub fn validate_name(name: &str) -> Result<(), NameProblem> {
     }
 }
 
+/// The longest excluded directory, in characters (002-CFG-02).
+pub const EXCLUDE_MAX_CHARS: usize = 255;
+
+/// Why an excluded directory is not valid (002-CFG-02).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PathProblem {
+    /// The path is the empty string.
+    Empty,
+    /// The path has more than 255 characters.
+    TooLong,
+    /// The path contains a control character.
+    ControlCharacter,
+    /// The path starts with `/`.
+    Absolute,
+    /// The path ends with `/`.
+    TrailingSlash,
+    /// The path has an empty component, as in `a//b`.
+    EmptyComponent,
+    /// The path has a `.` or `..` component.
+    DotComponent,
+}
+
+impl PathProblem {
+    /// The reason, as shown after the path in a diagnostic.
+    #[must_use]
+    pub const fn describe(self) -> &'static str {
+        match self {
+            Self::Empty => "it is empty",
+            Self::TooLong => "it is longer than 255 characters",
+            Self::ControlCharacter => "it contains a control character",
+            Self::Absolute => "it starts with /",
+            Self::TrailingSlash => "it ends with /",
+            Self::EmptyComponent => "it has an empty component",
+            Self::DotComponent => "it has a . or .. component",
+        }
+    }
+}
+
+/// Checks an excluded directory against 002-CFG-02.
+///
+/// # Errors
+///
+/// Returns the first problem found, in the order of [`PathProblem`].
+pub fn validate_exclude(path: &str) -> Result<(), PathProblem> {
+    if path.is_empty() {
+        Err(PathProblem::Empty)
+    } else if path.chars().count() > EXCLUDE_MAX_CHARS {
+        Err(PathProblem::TooLong)
+    } else if path.chars().any(char::is_control) {
+        Err(PathProblem::ControlCharacter)
+    } else if path.starts_with('/') {
+        Err(PathProblem::Absolute)
+    } else if path.ends_with('/') {
+        Err(PathProblem::TrailingSlash)
+    } else if path.split('/').any(str::is_empty) {
+        Err(PathProblem::EmptyComponent)
+    } else if path
+        .split('/')
+        .any(|component| component == "." || component == "..")
+    {
+        Err(PathProblem::DotComponent)
+    } else {
+        Ok(())
+    }
+}
+
+/// One change to a manifest's decisions, as `vegapunk config` makes it
+/// (002-CMD-01).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Change {
+    /// Decide the layout.
+    SetLayout(Layout),
+    /// Leave the layout undecided.
+    UnsetLayout,
+    /// Exclude a directory, valid under [`validate_exclude`].
+    AddExclude(String),
+    /// Stop excluding a directory.
+    RemoveExclude(String),
+}
+
+impl Manifest {
+    /// The manifest after `change`, or `None` if the change is already in
+    /// effect (002-CMD-03). `exclude` must be sorted, as [`parse`] leaves it.
+    #[must_use]
+    pub fn apply(&self, change: &Change) -> Option<Self> {
+        let mut next = self.clone();
+        match change {
+            Change::SetLayout(layout) => {
+                if self.layout == Some(*layout) {
+                    return None;
+                }
+                next.layout = Some(*layout);
+            }
+            Change::UnsetLayout => {
+                self.layout?;
+                next.layout = None;
+            }
+            Change::AddExclude(path) => {
+                let at = self.exclude.binary_search(path).err()?;
+                next.exclude.insert(at, path.clone());
+            }
+            Change::RemoveExclude(path) => {
+                let at = self.exclude.binary_search(path).ok()?;
+                next.exclude.remove(at);
+            }
+        }
+        Some(next)
+    }
+}
+
+impl Change {
+    /// What the change did, after `Updated <manifest>: ` (002-CMD-07).
+    #[must_use]
+    pub fn done(&self) -> String {
+        match self {
+            Self::SetLayout(layout) => format!("layout = \"{}\"", layout.as_str()),
+            Self::UnsetLayout => "layout removed".to_owned(),
+            Self::AddExclude(path) => format!("{} excluded", quoted(path)),
+            Self::RemoveExclude(path) => format!("{} no longer excluded", quoted(path)),
+        }
+    }
+
+    /// Why nothing changed, after `No change: ` (002-CMD-03).
+    #[must_use]
+    pub fn in_effect(&self) -> String {
+        match self {
+            Self::SetLayout(layout) => format!("layout is already \"{}\"", layout.as_str()),
+            Self::UnsetLayout => "layout is not set".to_owned(),
+            Self::AddExclude(path) => format!("{} is already excluded", quoted(path)),
+            Self::RemoveExclude(path) => format!("{} is not excluded", quoted(path)),
+        }
+    }
+
+    /// The same change, made by hand. It names tables and keys, not lines,
+    /// so it applies to any TOML form of the manifest, and writes a path as
+    /// a TOML string, ready to paste (002-CMD-04).
+    #[must_use]
+    pub fn by_hand(&self) -> String {
+        let toml = |path: &str| toml::Value::String(path.to_owned()).to_string();
+        match self {
+            Self::SetLayout(layout) => {
+                format!("in the project table, set layout = \"{}\"", layout.as_str())
+            }
+            Self::UnsetLayout => "in the project table, remove layout".to_owned(),
+            Self::AddExclude(path) => format!(
+                "in the detection table, add {} to the exclude array (create them if missing)",
+                toml(path)
+            ),
+            Self::RemoveExclude(path) => format!(
+                "in the detection table, remove {} from the exclude array",
+                toml(path)
+            ),
+        }
+    }
+}
+
+/// Whether `bytes` are exactly what Vegapunk writes for `manifest`'s
+/// decisions (ADR-005 rule 2).
+#[must_use]
+pub fn is_canonical(bytes: &[u8], manifest: &Manifest) -> bool {
+    render(manifest).as_bytes() == bytes
+}
+
 /// A line and column in the manifest, both counted from 1. The column counts
 /// characters.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -146,14 +313,8 @@ pub fn parse(bytes: &[u8]) -> Result<Manifest, Invalid> {
     // looked at, so a manifest from a newer Vegapunk gets a schema message.
     let head: Head = toml::from_str(text).map_err(|error| from_toml(text, &error))?;
     check_schema(text, head.schema)?;
-    // serde reads an array as a struct's fields in order, so `project` must be
-    // checked to be a table before the typed parse (001-MAN-03).
-    if let Some(project) = head.project.filter(|project| !project.get_ref().is_table()) {
-        return Err(Invalid {
-            problem: "`project` must be a table".to_owned(),
-            position: position(text, project.span().start),
-        });
-    }
+    require_table(text, head.project, "project")?;
+    require_table(text, head.detection, "detection")?;
     // Step 5: the original text again, so that errors keep their position.
     let file: FileIn = toml::from_str(text).map_err(|error| from_toml(text, &error))?;
     let span = file.project.name.span();
@@ -167,7 +328,55 @@ pub fn parse(bytes: &[u8]) -> Result<Manifest, Invalid> {
         .layout
         .map(|layout| read_layout(text, &layout))
         .transpose()?;
-    Ok(Manifest { name, layout })
+    let exclude = match file.detection.and_then(|detection| detection.exclude) {
+        Some(paths) => read_exclude(text, &paths)?,
+        None => Vec::new(),
+    };
+    Ok(Manifest {
+        name,
+        layout,
+        exclude,
+    })
+}
+
+/// serde reads an array as a struct's fields in order, so a table must be
+/// checked to be one before the typed parse (001-MAN-03, 002-CFG-01).
+fn require_table(
+    text: &str,
+    value: Option<Spanned<toml::Value>>,
+    key: &str,
+) -> Result<(), Invalid> {
+    match value {
+        Some(value) if !value.get_ref().is_table() => Err(Invalid {
+            problem: format!("`{key}` must be a table"),
+            position: position(text, value.span().start),
+        }),
+        _ => Ok(()),
+    }
+}
+
+/// Each path is valid and listed once (002-CFG-02); the result is sorted.
+fn read_exclude(text: &str, paths: &[Spanned<String>]) -> Result<Vec<String>, Invalid> {
+    let mut seen = BTreeSet::new();
+    for path in paths {
+        let shown = || quote(&toml::Value::String(path.get_ref().clone()).to_string());
+        let problem = match validate_exclude(path.get_ref()) {
+            Err(problem) => format!(
+                "`detection.exclude` has an invalid path {}: {}",
+                shown(),
+                problem.describe()
+            ),
+            Ok(()) if !seen.insert(path.get_ref().as_str()) => {
+                format!("`detection.exclude` lists {} twice", shown())
+            }
+            Ok(()) => continue,
+        };
+        return Err(Invalid {
+            problem,
+            position: position(text, path.span().start),
+        });
+    }
+    Ok(seen.into_iter().map(str::to_owned).collect())
 }
 
 /// `project.layout` is exactly the string `"single"` or `"monorepo"` (001-MAN-03).
@@ -196,6 +405,18 @@ pub fn render(manifest: &Manifest) -> String {
     if let Some(layout) = manifest.layout {
         text.push_str(&format!("layout = \"{}\"\n", layout.as_str()));
     }
+    // Sorted and each once, whatever the caller passed (002-CFG-03).
+    let exclude: BTreeSet<&String> = manifest.exclude.iter().collect();
+    if !exclude.is_empty() {
+        let paths: Vec<String> = exclude
+            .into_iter()
+            .map(|path| toml::Value::String(path.clone()).to_string())
+            .collect();
+        text.push_str(&format!(
+            "\n[detection]\nexclude = [{}]\n",
+            paths.join(", ")
+        ));
+    }
     text
 }
 
@@ -205,6 +426,7 @@ pub fn render(manifest: &Manifest) -> String {
 struct Head {
     schema: Option<Spanned<toml::Value>>,
     project: Option<Spanned<toml::Value>>,
+    detection: Option<Spanned<toml::Value>>,
 }
 
 #[derive(Deserialize)]
@@ -214,6 +436,13 @@ struct FileIn {
     #[serde(rename = "schema")]
     _schema: i64,
     project: ProjectIn,
+    detection: Option<DetectionIn>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, expecting = "the [detection] table")]
+struct DetectionIn {
+    exclude: Option<Vec<Spanned<String>>>,
 }
 
 #[derive(Deserialize)]
@@ -350,9 +579,22 @@ mod tests {
     use super::*;
 
     fn manifest(name: &str, layout: Option<Layout>) -> Manifest {
+        excluding(name, layout, &[])
+    }
+
+    fn excluding(name: &str, layout: Option<Layout>, exclude: &[&str]) -> Manifest {
         Manifest {
             name: name.to_owned(),
             layout,
+            exclude: exclude.iter().map(|path| (*path).to_owned()).collect(),
+        }
+    }
+
+    fn excluding_owned(exclude: &[String]) -> Manifest {
+        Manifest {
+            name: "acme".to_owned(),
+            layout: None,
+            exclude: exclude.to_vec(),
         }
     }
 
@@ -621,22 +863,22 @@ mod tests {
 
     #[test]
     fn prj_05_one_quoted_value_is_cut_as_a_whole() {
-        // Since `project` is checked to be a table, no manifest reaches
-        // serde's string messages, so the message is built as serde writes it.
+        // A string where an array is expected reaches serde's string message.
         for value in [
             format!("{}`{}", "A".repeat(80), "Z".repeat(80)),
-            format!("{}\"{}", "A".repeat(80), "Z".repeat(80)),
+            format!("{}\\\"{}", "A".repeat(80), "Z".repeat(80)),
         ] {
-            let problem = sanitize(&format!(
-                "invalid type: string {value:?}, expected struct ProjectIn"
+            let error = invalid(&format!(
+                "schema = 0\n[project]\nname = \"a\"\n[detection]\nexclude = \"{value}\"\n"
             ));
-            let quoted = problem
+            let quoted = error
+                .problem
                 .strip_prefix("invalid type: string \"")
                 .and_then(|rest| rest.rsplit_once("\", expected "))
                 .map(|(quoted, _)| quoted)
                 .unwrap_or_default();
-            assert!(quoted.starts_with(&"A".repeat(80)), "{problem}");
-            assert!(quoted.chars().count() <= 100, "{problem}");
+            assert!(quoted.starts_with(&"A".repeat(80)), "{error:?}");
+            assert!(quoted.chars().count() <= 100, "{error:?}");
         }
     }
 
@@ -657,6 +899,312 @@ mod tests {
     }
 
     #[test]
+    fn cfg_02_path_rules() {
+        let long = "a".repeat(256);
+        for (path, problem) in [
+            ("", PathProblem::Empty),
+            (long.as_str(), PathProblem::TooLong),
+            ("a\tb", PathProblem::ControlCharacter),
+            ("\u{7}/", PathProblem::ControlCharacter),
+            ("/abs", PathProblem::Absolute),
+            ("/", PathProblem::Absolute),
+            ("/a/", PathProblem::Absolute),
+            ("a/", PathProblem::TrailingSlash),
+            ("a//b", PathProblem::EmptyComponent),
+            (".", PathProblem::DotComponent),
+            ("./a", PathProblem::DotComponent),
+            ("a/./b", PathProblem::DotComponent),
+            ("..", PathProblem::DotComponent),
+            ("../x", PathProblem::DotComponent),
+            ("a/..", PathProblem::DotComponent),
+        ] {
+            assert_eq!(validate_exclude(path), Err(problem), "{path:?}");
+        }
+        let longest = "é".repeat(255);
+        for path in [
+            "a", "a/b", "-x", ".github", "é/ü", "a..b", "...", "a b", &longest,
+        ] {
+            assert_eq!(validate_exclude(path), Ok(()), "{path:?}");
+        }
+    }
+
+    #[test]
+    fn cfg_02_path_problem_descriptions() {
+        for (problem, text) in [
+            (PathProblem::Empty, "it is empty"),
+            (PathProblem::TooLong, "it is longer than 255 characters"),
+            (
+                PathProblem::ControlCharacter,
+                "it contains a control character",
+            ),
+            (PathProblem::Absolute, "it starts with /"),
+            (PathProblem::TrailingSlash, "it ends with /"),
+            (PathProblem::EmptyComponent, "it has an empty component"),
+            (PathProblem::DotComponent, "it has a . or .. component"),
+        ] {
+            assert_eq!(problem.describe(), text);
+        }
+    }
+
+    #[test]
+    fn cfg_01_detection_must_be_a_table() {
+        // serde would read an array as the struct's fields, in order.
+        for detection in ["[[\"x\"]]", "\"x\"", "1"] {
+            let error = invalid(&format!(
+                "schema = 0\nproject = {{ name = \"a\" }}\ndetection = {detection}\n"
+            ));
+            assert_eq!(error.problem, "`detection` must be a table", "{detection}");
+            assert_eq!(
+                error.position,
+                Some(Position {
+                    line: 3,
+                    column: 13
+                }),
+                "{detection}"
+            );
+        }
+        let inline =
+            parse(b"schema = 0\nproject = { name = \"a\" }\ndetection = { exclude = [\"x\"] }\n");
+        assert_eq!(inline, Ok(excluding("a", None, &["x"])));
+    }
+
+    #[test]
+    fn cfg_01_exclude_must_be_an_array_of_strings() {
+        for exclude in ["\"x\"", "[1]", "{ a = 1 }", "[[\"x\"]]"] {
+            let error = invalid(&format!(
+                "schema = 0\n[project]\nname = \"a\"\n[detection]\nexclude = {exclude}\n"
+            ));
+            assert!(error.problem.starts_with("invalid type: "), "{error:?}");
+            assert_eq!(error.position.map(|p| p.line), Some(5), "{error:?}");
+        }
+    }
+
+    #[test]
+    fn cfg_01_unknown_key_in_detection() {
+        let error =
+            invalid("schema = 0\n[project]\nname = \"a\"\n[detection]\ninclude = [\"x\"]\n");
+        assert!(error.problem.contains("include"), "{error:?}");
+        assert_eq!(error.position, Some(Position { line: 5, column: 1 }));
+    }
+
+    #[test]
+    fn cfg_01_empty_detection_is_valid() {
+        for detection in ["[detection]\n", "[detection]\nexclude = []\n"] {
+            let text = format!("schema = 0\n[project]\nname = \"a\"\n{detection}");
+            assert_eq!(
+                parse(text.as_bytes()),
+                Ok(manifest("a", None)),
+                "{detection}"
+            );
+        }
+    }
+
+    #[test]
+    fn cfg_02_invalid_path_has_its_position() {
+        let error = invalid(
+            "schema = 0\n[project]\nname = \"a\"\n[detection]\nexclude = [\"ok\", \"../x\"]\n",
+        );
+        assert_eq!(
+            error.problem,
+            "`detection.exclude` has an invalid path \"../x\": it has a . or .. component"
+        );
+        assert_eq!(
+            error.position,
+            Some(Position {
+                line: 5,
+                column: 18
+            })
+        );
+    }
+
+    #[test]
+    fn cfg_02_duplicate_is_reported_at_its_second_occurrence() {
+        let error = invalid(
+            "schema = 0\n[project]\nname = \"a\"\n[detection]\nexclude = [\"x\", \"y\",\n  \"x\"]\n",
+        );
+        assert_eq!(error.problem, "`detection.exclude` lists \"x\" twice");
+        assert_eq!(error.position, Some(Position { line: 6, column: 3 }));
+    }
+
+    #[test]
+    fn cfg_03_parsed_paths_are_sorted() {
+        let parsed = parse(
+            b"schema = 0\n[project]\nname = \"a\"\n[detection]\nexclude = [\"b\", \"a/c\", \"B\"]\n",
+        );
+        assert_eq!(parsed, Ok(excluding("a", None, &["B", "a/c", "b"])));
+    }
+
+    #[test]
+    fn cfg_03_renders_sorted_paths_after_project() {
+        assert_eq!(
+            render(&excluding("acme", Some(Layout::Single), &["b", "a/c", "b"])),
+            format!(
+                "{HEADER}schema = 0\n\n[project]\nname = \"acme\"\nlayout = \"single\"\n\n\
+                 [detection]\nexclude = [\"a/c\", \"b\"]\n"
+            )
+        );
+    }
+
+    #[test]
+    fn cfg_03_no_detection_table_when_nothing_is_excluded() {
+        assert!(!render(&manifest("acme", None)).contains("detection"));
+    }
+
+    #[test]
+    fn cfg_03_special_characters_round_trip() {
+        let paths = ["a\"b", "a\\b", "#x", "'q'", "a'''b", "é ü", "a, b", "x]"];
+        let mut sorted = paths.to_vec();
+        sorted.sort_unstable();
+        assert_eq!(
+            parse(render(&excluding("acme", None, &paths)).as_bytes()),
+            Ok(excluding("acme", None, &sorted))
+        );
+    }
+
+    #[test]
+    fn cfg_04_size_boundary() {
+        let mut paths: Vec<String> = (0..252)
+            .map(|index| format!("{index:03}{}", "a".repeat(252)))
+            .collect();
+        let base = render(&excluding_owned(&paths)).len();
+        // One more path adds `, `, its two quotes, and its characters.
+        let filler = MAX_BYTES - base - 4;
+        assert!((4..=255).contains(&filler), "{base}");
+        paths.push(format!("zzz{}", "b".repeat(filler - 3)));
+        let at_limit = excluding_owned(&paths);
+        let text = render(&at_limit);
+        assert_eq!(text.len(), MAX_BYTES);
+        assert_eq!(parse(text.as_bytes()), Ok(at_limit));
+        if let Some(last) = paths.last_mut() {
+            last.push('b');
+        }
+        let over = render(&excluding_owned(&paths));
+        assert_eq!(over.len(), MAX_BYTES + 1);
+        assert!(parse(over.as_bytes()).is_err());
+    }
+
+    #[test]
+    fn cmd_03_apply_changes() {
+        let base = excluding("a", Some(Layout::Single), &["b"]);
+        for (change, expected) in [
+            (
+                Change::SetLayout(Layout::Monorepo),
+                excluding("a", Some(Layout::Monorepo), &["b"]),
+            ),
+            (Change::UnsetLayout, excluding("a", None, &["b"])),
+            (
+                Change::AddExclude("a".to_owned()),
+                excluding("a", Some(Layout::Single), &["a", "b"]),
+            ),
+            (
+                Change::AddExclude("c".to_owned()),
+                excluding("a", Some(Layout::Single), &["b", "c"]),
+            ),
+            (
+                Change::RemoveExclude("b".to_owned()),
+                excluding("a", Some(Layout::Single), &[]),
+            ),
+        ] {
+            assert_eq!(base.apply(&change), Some(expected), "{change:?}");
+        }
+        assert_eq!(
+            manifest("a", None).apply(&Change::SetLayout(Layout::Single)),
+            Some(manifest("a", Some(Layout::Single)))
+        );
+    }
+
+    #[test]
+    fn cmd_03_apply_in_effect() {
+        let base = excluding("a", Some(Layout::Single), &["b"]);
+        for change in [
+            Change::SetLayout(Layout::Single),
+            Change::AddExclude("b".to_owned()),
+            Change::RemoveExclude("z".to_owned()),
+        ] {
+            assert_eq!(base.apply(&change), None, "{change:?}");
+        }
+        assert_eq!(manifest("a", None).apply(&Change::UnsetLayout), None);
+    }
+
+    #[test]
+    fn cmd_07_done_and_in_effect_texts() {
+        let examples = || "examples".to_owned();
+        for (change, done, in_effect) in [
+            (
+                Change::SetLayout(Layout::Monorepo),
+                "layout = \"monorepo\"",
+                "layout is already \"monorepo\"",
+            ),
+            (Change::UnsetLayout, "layout removed", "layout is not set"),
+            (
+                Change::AddExclude(examples()),
+                "\"examples\" excluded",
+                "\"examples\" is already excluded",
+            ),
+            (
+                Change::RemoveExclude(examples()),
+                "\"examples\" no longer excluded",
+                "\"examples\" is not excluded",
+            ),
+            (
+                Change::AddExclude("a\"b\\c".to_owned()),
+                "\"a\\\"b\\\\c\" excluded",
+                "\"a\\\"b\\\\c\" is already excluded",
+            ),
+        ] {
+            assert_eq!(change.done(), done);
+            assert_eq!(change.in_effect(), in_effect);
+        }
+    }
+
+    #[test]
+    fn cmd_04_by_hand_names_tables_and_keys() {
+        let examples = || "examples".to_owned();
+        for (change, text) in [
+            (
+                Change::SetLayout(Layout::Single),
+                "in the project table, set layout = \"single\"",
+            ),
+            (Change::UnsetLayout, "in the project table, remove layout"),
+            (
+                Change::AddExclude(examples()),
+                "in the detection table, add \"examples\" to the exclude array \
+                 (create them if missing)",
+            ),
+            (
+                Change::RemoveExclude(examples()),
+                "in the detection table, remove \"examples\" from the exclude array",
+            ),
+        ] {
+            assert_eq!(change.by_hand(), text);
+        }
+        // The path is written as TOML, ready to paste.
+        let pasted = Change::AddExclude("a\"b".to_owned()).by_hand();
+        let value = pasted
+            .strip_prefix("in the detection table, add ")
+            .and_then(|rest| rest.strip_suffix(" to the exclude array (create them if missing)"))
+            .unwrap_or_default();
+        let parsed: toml::Table = toml::from_str(&format!("x = {value}")).unwrap_or_default();
+        assert_eq!(parsed.get("x").and_then(toml::Value::as_str), Some("a\"b"));
+    }
+
+    #[test]
+    fn cmd_04_canonical_check() {
+        let decided = excluding("acme", Some(Layout::Single), &["x"]);
+        let bytes = render(&decided);
+        assert!(is_canonical(bytes.as_bytes(), &decided));
+        assert!(!is_canonical(
+            format!("{bytes}# note\n").as_bytes(),
+            &decided
+        ));
+        assert!(!is_canonical(bytes.trim_end().as_bytes(), &decided));
+        let inline = "schema = 0\nproject = { name = \"acme\", layout = \"single\" }\n\
+                      detection = { exclude = [\"x\"] }\n";
+        assert_eq!(parse(inline.as_bytes()).as_ref(), Ok(&decided));
+        assert!(!is_canonical(inline.as_bytes(), &decided));
+    }
+
+    #[test]
     fn man_06_special_characters_round_trip() {
         for name in ["a\"b", "a\\b", "#x", "'q'", "a'''b", "\"\"\"", "é ü"] {
             let original = manifest(name, Some(Layout::Single));
@@ -668,6 +1216,17 @@ mod tests {
         prop::collection::vec(any::<char>(), 1..=100)
             .prop_map(String::from_iter)
             .prop_filter("a valid name", |name| validate_name(name).is_ok())
+    }
+
+    fn valid_path() -> impl Strategy<Value = String> {
+        let component = prop::collection::vec(
+            prop::sample::select(vec!['a', 'b', '.', '-', ' ', 'é', '"', '\\', '\'']),
+            1..6,
+        )
+        .prop_map(String::from_iter);
+        prop::collection::vec(component, 1..4)
+            .prop_map(|components| components.join("/"))
+            .prop_filter("a valid path", |path| validate_exclude(path).is_ok())
     }
 
     fn any_layout() -> impl Strategy<Value = Option<Layout>> {
@@ -688,6 +1247,41 @@ mod tests {
         fn man_06_valid_names_round_trip(name in valid_name(), layout in any_layout()) {
             let original = manifest(&name, layout);
             prop_assert_eq!(parse(render(&original).as_bytes()), Ok(original));
+        }
+
+        #[test]
+        fn cfg_03_valid_paths_round_trip(
+            name in valid_name(),
+            layout in any_layout(),
+            mut exclude in prop::collection::vec(valid_path(), 0..8),
+        ) {
+            exclude.sort_unstable();
+            exclude.dedup();
+            let original = Manifest { name, layout, exclude };
+            prop_assert_eq!(parse(render(&original).as_bytes()), Ok(original));
+        }
+
+        #[test]
+        fn cfg_03_changes_commute_to_the_same_bytes(
+            (paths, shuffled) in prop::collection::vec(valid_path(), 0..8)
+                .prop_flat_map(|paths| (Just(paths.clone()), Just(paths).prop_shuffle())),
+        ) {
+            let start = manifest("acme", None);
+            let apply_all = |from: &Manifest, changes: Vec<Change>| {
+                changes.iter().fold(from.clone(), |current, change| {
+                    current.apply(change).unwrap_or(current)
+                })
+            };
+            let adds = |order: &[String]| order.iter().cloned().map(Change::AddExclude).collect();
+            let removes =
+                |order: &[String]| order.iter().cloned().map(Change::RemoveExclude).collect();
+            let added = apply_all(&start, adds(&paths));
+            let mut expected = paths.clone();
+            expected.sort_unstable();
+            expected.dedup();
+            prop_assert_eq!(&added.exclude, &expected);
+            prop_assert_eq!(render(&added), render(&apply_all(&start, adds(&shuffled))));
+            prop_assert_eq!(render(&apply_all(&added, removes(&shuffled))), render(&start));
         }
     }
 }

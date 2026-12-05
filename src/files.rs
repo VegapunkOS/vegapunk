@@ -12,7 +12,7 @@ use std::fs;
 use std::io::Read;
 use std::io::Write;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
-use std::os::unix::fs::FileTypeExt;
+use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use crate::detect::{Gap, GapKind, Listing, RelPath, RootFile, is_marker};
@@ -37,8 +37,8 @@ pub fn read_manifest(root: &Path) -> Result<Vec<u8>, Error> {
     };
     // Both checks come before anything is opened, so neither a symbolic link
     // nor a FIFO is ever opened (001-FS-01, 001-FS-03).
-    expect_type(root, DIRECTORY, "a directory", fs::FileType::is_dir)?;
-    expect_type(root, PATH, "a regular file", fs::FileType::is_file)?;
+    expect_type(root, DIRECTORY, "a directory", fs::FileType::is_dir, false)?;
+    expect_type(root, PATH, "a regular file", fs::FileType::is_file, true)?;
     let file = fs::File::open(root.join(PATH)).map_err(read_error)?;
     let kind = file.metadata().map_err(read_error)?.file_type();
     if !kind.is_file() {
@@ -59,21 +59,27 @@ pub fn read_manifest(root: &Path) -> Result<Vec<u8>, Error> {
     Ok(contents)
 }
 
-/// Checks the type of `root/path` without following a symbolic link.
+/// Checks the type of `root/path` without following a symbolic link, and
+/// returns its metadata. `in_directory` says whether `path` is inside
+/// `.vegapunk`, so that a missing manifest can say that `.vegapunk` exists
+/// (002-PRJ-03).
 fn expect_type(
     root: &Path,
     path: &'static str,
     expected: &'static str,
     is_expected: fn(&fs::FileType) -> bool,
-) -> Result<(), Error> {
+    in_directory: bool,
+) -> Result<fs::Metadata, Error> {
     match fs::symlink_metadata(root.join(path)) {
-        Ok(metadata) if is_expected(&metadata.file_type()) => Ok(()),
+        Ok(metadata) if is_expected(&metadata.file_type()) => Ok(metadata),
         Ok(metadata) => Err(Error::WrongFileType {
             path,
             expected,
             found: describe(metadata.file_type()),
         }),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Err(Error::NoManifest),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Err(Error::NoManifest {
+            directory: in_directory,
+        }),
         Err(source) => Err(Error::Io {
             action: "read",
             path: path.to_owned(),
@@ -231,6 +237,135 @@ impl Created {
     }
 }
 
+/// The owner and group of a file (002-CMD-06).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Owner {
+    /// The user ID.
+    pub user: u32,
+    /// The group ID.
+    pub group: u32,
+}
+
+/// Why `vegapunk config` does not replace the manifest (002-CMD-06).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refusal {
+    /// The manifest has other hard links, which a rename would separate.
+    Links,
+    /// The manifest's owner or group differs from that of a new file, which
+    /// a rename would change.
+    Owner,
+}
+
+/// Whether the manifest's owner and group are those of a new file, so that
+/// replacing it changes neither (002-CMD-06). A new file's are known only
+/// once it exists.
+///
+/// # Errors
+///
+/// [`Refusal::Owner`].
+pub fn check_owner(manifest: Owner, temporary: Owner) -> Result<(), Refusal> {
+    if manifest == temporary {
+        Ok(())
+    } else {
+        Err(Refusal::Owner)
+    }
+}
+
+/// Replaces `.vegapunk/project.toml` with `contents` through a new temporary
+/// file and a rename, keeping the manifest's permission bits (plan D-04).
+///
+/// # Errors
+///
+/// Before the rename, the manifest is unchanged and the temporary file
+/// removed: [`Error::NoManifest`] or [`Error::WrongFileType`] for the checks
+/// of 001-FS-01, [`Error::StaleTemporary`] if anything is at the temporary
+/// path, [`Error::Unreplaceable`], [`Error::Io`], or [`Error::LeftBehind`] if
+/// the temporary file could not be removed. After the rename,
+/// [`Error::AfterChange`] if `.vegapunk` could not be flushed to disk.
+pub fn replace_manifest(root: &Path, contents: &[u8]) -> Result<(), Error> {
+    expect_type(root, DIRECTORY, "a directory", fs::FileType::is_dir, false)?;
+    let manifest = expect_type(root, PATH, "a regular file", fs::FileType::is_file, true)?;
+    if manifest.nlink() > 1 {
+        return Err(Error::Unreplaceable(Refusal::Links));
+    }
+    // `create_new` fails on any existing entry, dangling links included, so
+    // nothing found there is ever opened or removed. Mode 0600 until the
+    // manifest's own bits are set, so the file is never more open than both.
+    let file = match fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(root.join(TEMPORARY))
+    {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            return Err(Error::StaleTemporary);
+        }
+        Err(source) => {
+            return Err(Error::Io {
+                action: "create",
+                path: TEMPORARY.to_owned(),
+                source,
+            });
+        }
+    };
+    if let Err(cause) = publish_replacement(root, file, &manifest, contents) {
+        return Err(after_cleanup(cause, fs::remove_file(root.join(TEMPORARY))));
+    }
+    sync_directory(&root.join(DIRECTORY)).map_err(|source| Error::AfterChange {
+        cause: Box::new(Error::Io {
+            action: "sync",
+            path: DIRECTORY.to_owned(),
+            source,
+        }),
+        durable: false,
+    })
+}
+
+/// The error for a failure before the rename, once the temporary file was
+/// removed, or not (002-CMD-08). Apart from the filesystem, so that tests
+/// can give it a removal that fails.
+fn after_cleanup(cause: Error, removal: std::io::Result<()>) -> Error {
+    match removal {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Error::LeftBehind {
+            cause: Box::new(cause),
+            left: vec![TEMPORARY.to_owned()],
+        },
+        _ => cause,
+    }
+}
+
+/// Plan D-04, steps 3 to 5, on the temporary file this invocation created.
+fn publish_replacement(
+    root: &Path,
+    mut file: fs::File,
+    manifest: &fs::Metadata,
+    contents: &[u8],
+) -> Result<(), Error> {
+    let step = |action: &'static str| {
+        move |source| Error::Io {
+            action,
+            path: TEMPORARY.to_owned(),
+            source,
+        }
+    };
+    let temporary = file.metadata().map_err(step("create"))?;
+    let owner = |metadata: &fs::Metadata| Owner {
+        user: metadata.uid(),
+        group: metadata.gid(),
+    };
+    check_owner(owner(manifest), owner(&temporary)).map_err(Error::Unreplaceable)?;
+    file.set_permissions(fs::Permissions::from_mode(manifest.mode() & 0o777))
+        .map_err(step("create"))?;
+    file.write_all(contents).map_err(step("write"))?;
+    file.sync_all().map_err(step("write"))?;
+    // A new file can get access rules the old one lacks, such as an access
+    // control list `.vegapunk` passes to new files. Vegapunk never publishes
+    // a manifest it cannot read back.
+    fs::File::open(root.join(TEMPORARY)).map_err(step("read back"))?;
+    fs::rename(root.join(TEMPORARY), root.join(PATH)).map_err(step("rename"))
+}
+
 /// How much detection may read (001-DET-05).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Limits {
@@ -259,13 +394,14 @@ const SKIPPED: &[&[u8]] = &[
     b"obj",
 ];
 
-/// Lists the markers below `root`, within `limits` (plan D-05).
+/// Lists the markers below `root`, within `limits` (plan D-05), without
+/// entering the directories in `exclude`, which must be sorted (002-DET-01).
 ///
 /// # Errors
 ///
 /// Only when `root` itself cannot be listed: then detection has nothing to
 /// report (001-DET-05).
-pub fn walk(root: &Path, limits: &Limits) -> Result<Listing, Error> {
+pub fn walk(root: &Path, limits: &Limits, exclude: &[String]) -> Result<Listing, Error> {
     let mut listing = Listing::default();
     let mut remaining = limits.entries;
     let mut pending = vec![RelPath::root()];
@@ -302,7 +438,9 @@ pub fn walk(root: &Path, limits: &Limits) -> Result<Listing, Error> {
         for entry in entries {
             let path = join(&directory, &entry.name);
             match entry.kind {
-                EntryKind::Directory if !skipped(&entry.name) => subdirectories.push(path),
+                EntryKind::Directory if !skipped(&entry.name) && !excluded(exclude, &path) => {
+                    subdirectories.push(path);
+                }
                 EntryKind::File if is_marker(&entry.name) => {
                     if directory.is_root() {
                         read_root_file(root, &entry.name, limits, &mut listing);
@@ -412,6 +550,15 @@ fn collect(
     Listed::Entries(entries)
 }
 
+/// Whether `path` is one of the sorted `exclude` paths, compared as bytes
+/// (002-DET-01). A file is never looked up, so an excluded name never hides
+/// a file (002-DET-02).
+fn excluded(exclude: &[String], path: &RelPath) -> bool {
+    exclude
+        .binary_search_by(|excluded| excluded.as_bytes().cmp(path.as_bytes()))
+        .is_ok()
+}
+
 fn skipped(name: &[u8]) -> bool {
     name.starts_with(b".") || SKIPPED.contains(&name)
 }
@@ -473,7 +620,6 @@ fn read_limited(path: &Path, limit: u64) -> std::io::Result<Option<Vec<u8>>> {
 
 #[cfg(test)]
 mod tests {
-    use std::os::unix::fs::PermissionsExt;
     use std::process::Command;
 
     use proptest::prelude::*;
@@ -520,7 +666,7 @@ mod tests {
             dir.path(),
             &["b/go.mod", "Cargo.toml", "a/package.json", "README.md"],
         );
-        let listing = walk(dir.path(), &LARGE).unwrap();
+        let listing = walk(dir.path(), &LARGE, &[]).unwrap();
         assert_eq!(
             markers(&listing),
             ["Cargo.toml", "a/package.json", "b/go.mod"]
@@ -540,7 +686,7 @@ mod tests {
             dir.path().join("Cargo.toml"),
         )
         .unwrap();
-        let listing = walk(dir.path(), &LARGE).unwrap();
+        let listing = walk(dir.path(), &LARGE, &[]).unwrap();
         assert_eq!(listing, Listing::default());
     }
 
@@ -564,7 +710,7 @@ mod tests {
                 ".github/Dockerfile",
             ],
         );
-        let listing = walk(dir.path(), &LARGE).unwrap();
+        let listing = walk(dir.path(), &LARGE, &[]).unwrap();
         assert_eq!(listing, Listing::default());
     }
 
@@ -572,14 +718,14 @@ mod tests {
     fn det_01_hidden_files_are_still_examined() {
         let dir = tempfile::tempdir().unwrap();
         make(dir.path(), &[".tf", "x/.tf"]);
-        assert!(walk(dir.path(), &LARGE).unwrap().markers.is_empty());
+        assert!(walk(dir.path(), &LARGE, &[]).unwrap().markers.is_empty());
     }
 
     #[test]
     fn det_01_deep_markers_are_found() {
         let dir = tempfile::tempdir().unwrap();
         make(dir.path(), &["a/b/c/d/e/f/Cargo.toml"]);
-        let listing = walk(dir.path(), &LARGE).unwrap();
+        let listing = walk(dir.path(), &LARGE, &[]).unwrap();
         assert_eq!(markers(&listing), ["a/b/c/d/e/f/Cargo.toml"]);
     }
 
@@ -588,7 +734,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         fs::create_dir(dir.path().join("package.json")).unwrap();
         mkfifo(&dir.path().join("Cargo.toml"));
-        let listing = walk(dir.path(), &LARGE).unwrap();
+        let listing = walk(dir.path(), &LARGE, &[]).unwrap();
         assert_eq!(listing, Listing::default());
     }
 
@@ -600,7 +746,7 @@ mod tests {
             entries: 3,
             ..LARGE
         };
-        let listing = walk(dir.path(), &limits).unwrap();
+        let listing = walk(dir.path(), &limits, &[]).unwrap();
         assert!(listing.markers.is_empty());
         assert_eq!(listing.gaps, [gap(GapKind::EntryLimit, "a")]);
     }
@@ -651,10 +797,10 @@ mod tests {
             entries: 3,
             ..LARGE
         };
-        let before = walk(dir.path(), &limits).unwrap();
+        let before = walk(dir.path(), &limits, &[]).unwrap();
         assert!(before.gaps.is_empty());
         make(dir.path(), &[".vegapunk/project.toml"]);
-        assert_eq!(walk(dir.path(), &limits).unwrap(), before);
+        assert_eq!(walk(dir.path(), &limits, &[]).unwrap(), before);
     }
 
     #[test]
@@ -665,7 +811,7 @@ mod tests {
             entries: 3,
             ..LARGE
         };
-        let listing = walk(dir.path(), &limits).unwrap();
+        let listing = walk(dir.path(), &limits, &[]).unwrap();
         assert_eq!(markers(&listing), ["a/Cargo.toml"]);
         assert!(listing.gaps.is_empty());
     }
@@ -684,7 +830,7 @@ mod tests {
             entries: 5,
             ..LARGE
         };
-        let listing = walk(dir.path(), &limits).unwrap();
+        let listing = walk(dir.path(), &limits, &[]).unwrap();
         assert!(listing.markers.is_empty(), "{:?}", markers(&listing));
         assert_eq!(listing.gaps, [gap(GapKind::EntryLimit, "big")]);
     }
@@ -702,7 +848,7 @@ mod tests {
             entries: 3,
             ..LARGE
         };
-        let listing = walk(dir.path(), &limits).unwrap();
+        let listing = walk(dir.path(), &limits, &[]).unwrap();
         assert_eq!(
             listing,
             Listing {
@@ -712,6 +858,393 @@ mod tests {
         );
     }
 
+    fn excluded(paths: &[&str]) -> Vec<String> {
+        let mut paths: Vec<String> = paths.iter().map(|path| (*path).to_owned()).collect();
+        paths.sort_unstable();
+        paths
+    }
+
+    fn sorted_markers(listing: &Listing) -> Vec<String> {
+        let mut found = markers(listing);
+        found.sort_unstable();
+        found
+    }
+
+    #[test]
+    fn s002_det_01_excluded_directory_is_not_entered() {
+        let dir = tempfile::tempdir().unwrap();
+        make(
+            dir.path(),
+            &[
+                "Cargo.toml",
+                "tests/fixtures/app/package.json",
+                "tests/unit/go.mod",
+            ],
+        );
+        let listing = walk(dir.path(), &LARGE, &excluded(&["tests/fixtures"])).unwrap();
+        assert_eq!(
+            sorted_markers(&listing),
+            ["Cargo.toml", "tests/unit/go.mod"]
+        );
+        assert!(listing.gaps.is_empty());
+    }
+
+    #[test]
+    fn s002_det_01_budget_pair() {
+        // The root lists `Cargo.toml` and `fixtures`; the 50 entries inside
+        // `fixtures` are never listed, so they cost nothing.
+        let dir = tempfile::tempdir().unwrap();
+        let mut files = vec!["Cargo.toml".to_owned()];
+        files.extend((0..50).map(|n| format!("fixtures/f{n}")));
+        make(
+            dir.path(),
+            &files.iter().map(String::as_str).collect::<Vec<_>>(),
+        );
+        let limits = Limits {
+            entries: 2,
+            ..LARGE
+        };
+        let exclude = excluded(&["fixtures"]);
+        let at_budget = walk(dir.path(), &limits, &exclude).unwrap();
+        assert_eq!(markers(&at_budget), ["Cargo.toml"]);
+        assert!(at_budget.gaps.is_empty());
+        // One more root entry: `fixtures` still counts once, so this is over.
+        make(dir.path(), &["one-more"]);
+        let over = walk(dir.path(), &limits, &exclude).unwrap();
+        assert_eq!(over.gaps, [gap(GapKind::EntryLimit, ".")]);
+        assert!(over.markers.is_empty());
+    }
+
+    #[test]
+    fn s002_det_01_unreadable_excluded_directory_is_no_gap() {
+        let dir = tempfile::tempdir().unwrap();
+        make(dir.path(), &["secret/Cargo.toml", "z/go.mod"]);
+        let secret = dir.path().join("secret");
+        fs::set_permissions(&secret, fs::Permissions::from_mode(0o000)).unwrap();
+        let readable = fs::read_dir(&secret).is_ok();
+        let listing = walk(dir.path(), &LARGE, &excluded(&["secret"]));
+        fs::set_permissions(&secret, fs::Permissions::from_mode(0o755)).unwrap();
+        if readable {
+            eprintln!("skipped: permissions do not stop this user (root?)");
+            return;
+        }
+        let listing = listing.unwrap();
+        assert_eq!(markers(&listing), ["z/go.mod"]);
+        assert!(listing.gaps.is_empty());
+    }
+
+    #[test]
+    fn s002_det_01_prefix_of_a_sibling_is_not_excluded() {
+        let dir = tempfile::tempdir().unwrap();
+        make(
+            dir.path(),
+            &[
+                "app/package.json",
+                "app2/package.json",
+                "app-x/go.mod",
+                "ap/go.mod",
+            ],
+        );
+        let listing = walk(dir.path(), &LARGE, &excluded(&["app"])).unwrap();
+        assert_eq!(
+            sorted_markers(&listing),
+            ["ap/go.mod", "app-x/go.mod", "app2/package.json"]
+        );
+    }
+
+    #[test]
+    fn s002_det_01_nested_path_is_excluded() {
+        let dir = tempfile::tempdir().unwrap();
+        make(
+            dir.path(),
+            &["a/b/go.mod", "a/c/go.mod", "b/go.mod", "a/b2/go.mod"],
+        );
+        let listing = walk(dir.path(), &LARGE, &excluded(&["a/b", "zzz"])).unwrap();
+        assert_eq!(
+            sorted_markers(&listing),
+            ["a/b2/go.mod", "a/c/go.mod", "b/go.mod"]
+        );
+    }
+
+    #[test]
+    fn s002_det_01_case_must_match() {
+        let dir = tempfile::tempdir().unwrap();
+        make(dir.path(), &["fixtures/go.mod"]);
+        let listing = walk(dir.path(), &LARGE, &excluded(&["Fixtures"])).unwrap();
+        assert_eq!(markers(&listing), ["fixtures/go.mod"]);
+    }
+
+    #[test]
+    fn s002_det_02_missing_path_and_file_are_no_op() {
+        let dir = tempfile::tempdir().unwrap();
+        make(
+            dir.path(),
+            &["a/go.mod", "b/package.json", "node_modules/x/go.mod"],
+        );
+        let plain = walk(dir.path(), &LARGE, &[]).unwrap();
+        let exclude = excluded(&["missing", "a/go.mod", "node_modules", ".git"]);
+        assert_eq!(walk(dir.path(), &LARGE, &exclude).unwrap(), plain);
+    }
+
+    #[test]
+    fn s002_det_02_excluded_file_name_is_still_read() {
+        let dir = tempfile::tempdir().unwrap();
+        make(dir.path(), &["Cargo.toml", "a/Cargo.toml"]);
+        fs::write(
+            dir.path().join("Cargo.toml"),
+            "[workspace]\nmembers = [\"a\"]\n",
+        )
+        .unwrap();
+        let plain = walk(dir.path(), &LARGE, &[]).unwrap();
+        assert_eq!(plain.root_files.len(), 1);
+        let exclude = excluded(&["Cargo.toml"]);
+        assert_eq!(walk(dir.path(), &LARGE, &exclude).unwrap(), plain);
+    }
+
+    /// A project directory with `.vegapunk/project.toml` holding `contents`.
+    fn with_manifest(contents: &str) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir(dir.path().join(DIRECTORY)).unwrap();
+        fs::write(dir.path().join(PATH), contents).unwrap();
+        dir
+    }
+
+    fn temporary_is_absent(root: &Path) -> bool {
+        fs::symlink_metadata(root.join(TEMPORARY)).is_err()
+    }
+
+    /// True if file permissions stop this user, as they do for anyone but root.
+    fn permissions_apply() -> bool {
+        let dir = tempfile::tempdir().unwrap();
+        let probe = dir.path().join("probe");
+        fs::create_dir(&probe).unwrap();
+        fs::set_permissions(&probe, fs::Permissions::from_mode(0o333)).unwrap();
+        let blocked = fs::read_dir(&probe).is_err();
+        fs::set_permissions(&probe, fs::Permissions::from_mode(0o755)).unwrap();
+        blocked
+    }
+
+    #[test]
+    fn cmd_06_check_owner() {
+        let me = Owner {
+            user: 501,
+            group: 20,
+        };
+        assert_eq!(check_owner(me, me), Ok(()));
+        for other in [
+            Owner { user: 0, ..me },
+            Owner { group: 0, ..me },
+            Owner { user: 0, group: 0 },
+        ] {
+            assert_eq!(check_owner(other, me), Err(Refusal::Owner), "{other:?}");
+            assert_eq!(check_owner(me, other), Err(Refusal::Owner), "{other:?}");
+        }
+    }
+
+    #[test]
+    fn cmd_08_cleanup_outcomes() {
+        let cause = || Error::StaleTemporary;
+        assert!(matches!(
+            after_cleanup(cause(), Ok(())),
+            Error::StaleTemporary
+        ));
+        let gone = std::io::Error::from(std::io::ErrorKind::NotFound);
+        assert!(matches!(
+            after_cleanup(cause(), Err(gone)),
+            Error::StaleTemporary
+        ));
+        let denied = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+        match after_cleanup(cause(), Err(denied)) {
+            Error::LeftBehind { cause, left } => {
+                assert!(matches!(*cause, Error::StaleTemporary));
+                assert_eq!(left, [TEMPORARY]);
+            }
+            other => assert!(matches!(other, Error::LeftBehind { .. }), "{other:?}"),
+        }
+    }
+
+    #[test]
+    fn cmd_05_replaces_atomically() {
+        let dir = with_manifest("old\n");
+        let inode = |dir: &Path| fs::metadata(dir.join(PATH)).unwrap().ino();
+        let before = inode(dir.path());
+        replace_manifest(dir.path(), b"new\n").unwrap();
+        assert_eq!(fs::read(dir.path().join(PATH)).unwrap(), b"new\n");
+        // A new file was renamed into place; the old one was not rewritten.
+        assert_ne!(inode(dir.path()), before);
+        assert!(temporary_is_absent(dir.path()));
+        let names: Vec<_> = fs::read_dir(dir.path().join(DIRECTORY))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(names, ["project.toml"]);
+    }
+
+    #[test]
+    fn cmd_05_keeps_the_permission_bits() {
+        // 0o664 and 0o777 would lose bits to a typical umask if the mode were
+        // set at creation; it is set on the open file instead.
+        for mode in [0o600, 0o640, 0o664, 0o777, 0o400] {
+            let dir = with_manifest("old\n");
+            let manifest = dir.path().join(PATH);
+            fs::set_permissions(&manifest, fs::Permissions::from_mode(mode)).unwrap();
+            replace_manifest(dir.path(), b"new\n").unwrap();
+            let after = fs::metadata(&manifest).unwrap().permissions().mode() & 0o777;
+            assert_eq!(after, mode, "{mode:o}");
+            assert_eq!(fs::read(&manifest).unwrap(), b"new\n");
+        }
+    }
+
+    #[test]
+    fn cmd_05_temporary_path_taken() {
+        let dir = with_manifest("old\n");
+        let temporary = dir.path().join(TEMPORARY);
+        let check = |describe: &str| {
+            let error = replace_manifest(dir.path(), b"new\n").unwrap_err();
+            assert!(
+                matches!(error, Error::StaleTemporary),
+                "{describe}: {error:?}"
+            );
+            assert_eq!(
+                fs::read(dir.path().join(PATH)).unwrap(),
+                b"old\n",
+                "{describe}"
+            );
+        };
+        fs::write(&temporary, b"someone's").unwrap();
+        check("a file");
+        assert_eq!(fs::read(&temporary).unwrap(), b"someone's");
+        fs::remove_file(&temporary).unwrap();
+        fs::create_dir(&temporary).unwrap();
+        fs::write(temporary.join("inside"), b"x").unwrap();
+        check("a directory");
+        assert_eq!(fs::read(temporary.join("inside")).unwrap(), b"x");
+        fs::remove_dir_all(&temporary).unwrap();
+        std::os::unix::fs::symlink(dir.path().join("nowhere"), &temporary).unwrap();
+        check("a dangling link");
+        assert!(
+            fs::symlink_metadata(&temporary)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert!(!dir.path().join("nowhere").exists());
+    }
+
+    #[test]
+    fn cmd_06_hard_link_is_refused() {
+        let dir = with_manifest("old\n");
+        let other = dir.path().join("other.toml");
+        fs::hard_link(dir.path().join(PATH), &other).unwrap();
+        let error = replace_manifest(dir.path(), b"new\n").unwrap_err();
+        assert!(
+            matches!(error, Error::Unreplaceable(Refusal::Links)),
+            "{error:?}"
+        );
+        assert_eq!(fs::read(dir.path().join(PATH)).unwrap(), b"old\n");
+        assert_eq!(fs::read(&other).unwrap(), b"old\n");
+        assert!(temporary_is_absent(dir.path()));
+    }
+
+    #[test]
+    fn cmd_08_failure_before_the_temporary_file_creates_nothing() {
+        let dir = with_manifest("old\n");
+        let vegapunk = dir.path().join(DIRECTORY);
+        fs::set_permissions(&vegapunk, fs::Permissions::from_mode(0o555)).unwrap();
+        let result = replace_manifest(dir.path(), b"new\n");
+        fs::set_permissions(&vegapunk, fs::Permissions::from_mode(0o755)).unwrap();
+        if !permissions_apply() {
+            eprintln!("skipped: permissions do not stop this user (root?)");
+            return;
+        }
+        let error = result.unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .starts_with("error: could not create .vegapunk/project.toml.tmp: "),
+            "{error}"
+        );
+        assert_eq!(fs::read(dir.path().join(PATH)).unwrap(), b"old\n");
+        assert!(temporary_is_absent(dir.path()));
+    }
+
+    #[test]
+    fn cmd_08_failed_directory_sync_reports_the_change() {
+        // Without read permission, `.vegapunk` can still be written to, but
+        // not opened to sync it.
+        let dir = with_manifest("old\n");
+        let vegapunk = dir.path().join(DIRECTORY);
+        fs::set_permissions(&vegapunk, fs::Permissions::from_mode(0o333)).unwrap();
+        let result = replace_manifest(dir.path(), b"new\n");
+        fs::set_permissions(&vegapunk, fs::Permissions::from_mode(0o755)).unwrap();
+        if !permissions_apply() {
+            eprintln!("skipped: permissions do not stop this user (root?)");
+            return;
+        }
+        let error = result.unwrap_err();
+        assert!(
+            matches!(error, Error::AfterChange { durable: false, .. }),
+            "{error:?}"
+        );
+        assert_eq!(fs::read(dir.path().join(PATH)).unwrap(), b"new\n");
+        assert!(temporary_is_absent(dir.path()));
+    }
+
+    #[test]
+    fn s002_fs_01_wrong_types_are_refused() {
+        let target = with_manifest("old\n");
+        // `.vegapunk` as a symbolic link to a real project's.
+        let dir = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink(target.path().join(DIRECTORY), dir.path().join(DIRECTORY))
+            .unwrap();
+        let error = replace_manifest(dir.path(), b"new\n").unwrap_err();
+        assert!(matches!(error, Error::WrongFileType { .. }), "{error:?}");
+        // The manifest as a symbolic link.
+        let linked = tempfile::tempdir().unwrap();
+        fs::create_dir(linked.path().join(DIRECTORY)).unwrap();
+        std::os::unix::fs::symlink(target.path().join(PATH), linked.path().join(PATH)).unwrap();
+        let error = replace_manifest(linked.path(), b"new\n").unwrap_err();
+        assert!(matches!(error, Error::WrongFileType { .. }), "{error:?}");
+        assert!(temporary_is_absent(linked.path()));
+        // `.vegapunk` as a file.
+        let file = tempfile::tempdir().unwrap();
+        fs::write(file.path().join(DIRECTORY), b"").unwrap();
+        let error = replace_manifest(file.path(), b"new\n").unwrap_err();
+        assert!(matches!(error, Error::WrongFileType { .. }), "{error:?}");
+        assert_eq!(fs::read(target.path().join(PATH)).unwrap(), b"old\n");
+        assert!(temporary_is_absent(target.path()));
+    }
+
+    #[test]
+    fn s002_prj_03_vegapunk_without_manifest() {
+        let dir = tempfile::tempdir().unwrap();
+        let error = read_manifest(dir.path()).unwrap_err();
+        assert!(
+            matches!(error, Error::NoManifest { directory: false }),
+            "{error:?}"
+        );
+        fs::create_dir(dir.path().join(DIRECTORY)).unwrap();
+        let error = read_manifest(dir.path()).unwrap_err();
+        assert!(
+            matches!(error, Error::NoManifest { directory: true }),
+            "{error:?}"
+        );
+    }
+
+    #[test]
+    fn s002_det_01_only_the_exact_vegapunk_name_is_exempt() {
+        // `.Vegapunk` is not the project's own `.vegapunk`, even where the
+        // filesystem would find one by the other's name.
+        let dir = tempfile::tempdir().unwrap();
+        make(dir.path(), &[".Vegapunk/project.toml", "Cargo.toml"]);
+        let limits = Limits {
+            entries: 1,
+            ..LARGE
+        };
+        let listing = walk(dir.path(), &limits, &[]).unwrap();
+        assert_eq!(listing.gaps, [gap(GapKind::EntryLimit, ".")]);
+    }
+
     #[test]
     fn det_05_unreadable_directory_is_a_gap() {
         let dir = tempfile::tempdir().unwrap();
@@ -719,7 +1252,7 @@ mod tests {
         let secret = dir.path().join("secret");
         fs::set_permissions(&secret, fs::Permissions::from_mode(0o000)).unwrap();
         let readable = fs::read_dir(&secret).is_ok();
-        let listing = walk(dir.path(), &LARGE);
+        let listing = walk(dir.path(), &LARGE, &[]);
         fs::set_permissions(&secret, fs::Permissions::from_mode(0o755)).unwrap();
         if readable {
             eprintln!("skipped: permissions do not stop this user (root?)");
@@ -734,7 +1267,7 @@ mod tests {
     fn det_05_unlistable_root_is_an_error() {
         let dir = tempfile::tempdir().unwrap();
         let missing = dir.path().join("missing");
-        let error = walk(&missing, &LARGE).unwrap_err();
+        let error = walk(&missing, &LARGE, &[]).unwrap_err();
         assert!(
             matches!(error, Error::Io { action: "list", ref path, .. } if path == "the project directory"),
             "{error:?}"
@@ -747,7 +1280,7 @@ mod tests {
         make(dir.path(), &["a/Cargo.toml", "a/package.json"]);
         fs::write(dir.path().join("Cargo.toml"), "[package]\n").unwrap();
         fs::write(dir.path().join("package.json"), "{}").unwrap();
-        let listing = walk(dir.path(), &LARGE).unwrap();
+        let listing = walk(dir.path(), &LARGE, &[]).unwrap();
         assert_eq!(
             listing.root_files,
             [
@@ -766,7 +1299,7 @@ mod tests {
             file_bytes: 8,
             ..LARGE
         };
-        let listing = walk(dir.path(), &limits).unwrap();
+        let listing = walk(dir.path(), &limits, &[]).unwrap();
         assert_eq!(markers(&listing), ["Cargo.toml", "package.json"]);
         assert_eq!(listing.root_files, [(RootFile::PackageJson, vec![b' '; 8])]);
         assert_eq!(listing.gaps, [gap(GapKind::TooLarge, "Cargo.toml")]);
@@ -779,7 +1312,7 @@ mod tests {
         fs::write(&file, "{}").unwrap();
         fs::set_permissions(&file, fs::Permissions::from_mode(0o000)).unwrap();
         let readable = fs::read(&file).is_ok();
-        let listing = walk(dir.path(), &LARGE).unwrap();
+        let listing = walk(dir.path(), &LARGE, &[]).unwrap();
         if readable {
             eprintln!("skipped: permissions do not stop this user (root?)");
             return;
@@ -793,7 +1326,7 @@ mod tests {
     fn det_05_nested_root_file_names_are_not_read() {
         let dir = tempfile::tempdir().unwrap();
         make(dir.path(), &["a/Cargo.toml"]);
-        assert!(walk(dir.path(), &LARGE).unwrap().root_files.is_empty());
+        assert!(walk(dir.path(), &LARGE, &[]).unwrap().root_files.is_empty());
     }
 
     #[test]
@@ -804,7 +1337,7 @@ mod tests {
             "[workspace]\nmembers = [\"a\"]\n",
         )
         .unwrap();
-        let listing = walk(dir.path(), &LARGE).unwrap();
+        let listing = walk(dir.path(), &LARGE, &[]).unwrap();
         assert_eq!(listing, Listing::default());
     }
 
@@ -1032,9 +1565,15 @@ mod tests {
     #[test]
     fn prj_04_missing_manifest() {
         let dir = tempfile::tempdir().unwrap();
-        assert!(matches!(read_manifest(dir.path()), Err(Error::NoManifest)));
+        assert!(matches!(
+            read_manifest(dir.path()),
+            Err(Error::NoManifest { .. })
+        ));
         fs::create_dir(dir.path().join(".vegapunk")).unwrap();
-        assert!(matches!(read_manifest(dir.path()), Err(Error::NoManifest)));
+        assert!(matches!(
+            read_manifest(dir.path()),
+            Err(Error::NoManifest { .. })
+        ));
     }
 
     #[test]
@@ -1167,7 +1706,7 @@ mod tests {
             let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
             make(a.path(), &first);
             make(b.path(), &second);
-            let (listing_a, listing_b) = (walk(a.path(), &LARGE).unwrap(), walk(b.path(), &LARGE).unwrap());
+            let (listing_a, listing_b) = (walk(a.path(), &LARGE, &[]).unwrap(), walk(b.path(), &LARGE, &[]).unwrap());
             prop_assert_eq!(analyze(&listing_a), analyze(&listing_b));
             prop_assert_eq!(listing_a, listing_b);
         }

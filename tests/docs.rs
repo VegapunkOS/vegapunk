@@ -1,6 +1,7 @@
 //! Checks of the documents and the repository configuration: the
 //! documentation and engineering requirements of Spec 000 (000-DOC-*,
-//! 000-ENG-*) and Spec 001 (001-DOC-*).
+//! 000-ENG-*), Spec 001 (001-DOC-*), and Spec 002 (002-DOC-01, and the
+//! documented help of 002-CLI-01).
 //!
 //! Documents that describe the code drift when the code changes. These tests
 //! compare the documents with the files and the binary they describe, and check
@@ -40,12 +41,16 @@ fn rust_files(dir: &str) -> Vec<String> {
     files
 }
 
+/// The binary's standard output for `args`, run with an empty environment
+/// except `LLVM_PROFILE_FILE`, so that coverage runs write their profiles
+/// where the tool expects them, not in the repository.
 fn vegapunk(args: &[&str]) -> String {
-    let output = Command::new(env!("CARGO_BIN_EXE_vegapunk"))
-        .args(args)
-        .env_clear()
-        .output()
-        .expect("the binary should start");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_vegapunk"));
+    command.args(args).env_clear();
+    if let Some(profile) = std::env::var_os("LLVM_PROFILE_FILE") {
+        command.env("LLVM_PROFILE_FILE", profile);
+    }
+    let output = command.output().expect("the binary should start");
     assert_eq!(output.status.code(), Some(0), "{args:?}");
     String::from_utf8(output.stdout).expect("UTF-8 help")
 }
@@ -370,6 +375,63 @@ fn doc_03_security_baseline_covers_the_threat_model() {
 }
 
 #[test]
+fn doc_03_security_baseline_cites_tests_that_exist() {
+    let security = read("docs/security.md");
+    let marker = "## 8. R07 scenarios covered so far";
+    assert!(
+        security.contains(marker),
+        "docs/security.md lacks: {marker}"
+    );
+    let section = security.split(marker).nth(1).unwrap_or_default();
+    let sources: String = rust_files("src")
+        .into_iter()
+        .chain(rust_files("tests"))
+        .map(|file| read(&file))
+        .collect();
+    let rows: Vec<&str> = section
+        .lines()
+        .filter(|line| line.starts_with("| SEC-"))
+        .collect();
+    assert!(rows.len() >= 6, "{rows:?}");
+    for row in rows {
+        let tests = row
+            .trim_end_matches(" |")
+            .rsplit(" | ")
+            .next()
+            .unwrap_or_default();
+        let names: Vec<&str> = tests
+            .split('`')
+            .skip(1)
+            .step_by(2)
+            .filter(|name| name.contains('_') && !name.contains(' '))
+            .collect();
+        assert!(!names.is_empty(), "no test named in: {row}");
+        for name in names {
+            assert!(
+                sources.contains(&format!("fn {name}(")),
+                "docs/security.md cites a test that does not exist: {name}"
+            );
+        }
+    }
+}
+
+#[test]
+fn doc_03_ci_runs_untrusted_code_without_secrets() {
+    // docs/security.md, sections 7 and 8 (R07 SEC-F03).
+    let ci = read(".github/workflows/ci.yml");
+    assert!(ci.contains("\n  pull_request:\n"));
+    assert!(!ci.contains("pull_request_target"));
+    assert!(!ci.contains("secrets."));
+    let checkouts = ci.matches("uses: actions/checkout@").count();
+    assert!(checkouts > 0);
+    assert_eq!(
+        ci.matches("persist-credentials: false").count(),
+        checkouts,
+        "every checkout must not persist credentials"
+    );
+}
+
+#[test]
 fn doc_04_foundation_adrs_are_decided_and_every_adr_has_a_status() {
     let index = read("docs/adr/README.md");
     for row in index.lines().filter(|line| line.starts_with("| [0")) {
@@ -481,6 +543,169 @@ fn doc_09_architecture_separates_current_decisions_and_future() {
         assert!(
             architecture.contains(section),
             "docs/architecture.md lacks: {section}"
+        );
+    }
+}
+
+// Spec 002 (002-DOC-01, 002-CLI-01).
+
+#[test]
+fn s002_doc_01_project_doc_states_the_exclusion_rules() {
+    let project = read("docs/project.md");
+    let manifest = read("src/manifest.rs");
+    let limit = manifest
+        .lines()
+        .find(|line| line.starts_with("pub const EXCLUDE_MAX_CHARS"))
+        .and_then(|line| line.split('=').nth(1))
+        .map(|value| value.trim().trim_end_matches(';').to_owned())
+        .unwrap_or_default();
+    assert_eq!(limit, "255");
+    for statement in [
+        "### Excluded directories",
+        "| `detection.exclude` | No |",
+        &format!("1 to {limit} characters"),
+        "no `.` or `..` component",
+        "counts once against the entry limit",
+        "### Changing decisions",
+        "**canonical** form",
+        "rule 7",
+    ] {
+        assert!(project.contains(statement), "docs/project.md: {statement}");
+    }
+}
+
+#[test]
+fn s002_cli_01_config_help_is_documented() {
+    let cli = read("docs/cli.md");
+    let help = vegapunk(&["config", "--help"]);
+    let usage = help.split_once("\n\n").map_or("", |(_, usage)| usage);
+    assert!(!usage.is_empty());
+    assert!(
+        cli.contains(usage),
+        "docs/cli.md does not show `config --help`:\n{usage}"
+    );
+    for action in ["set", "unset", "add", "remove"] {
+        let help = vegapunk(&["config", action, "--help"]);
+        let usage = help
+            .lines()
+            .find_map(|line| line.strip_prefix("Usage: "))
+            .unwrap_or_default();
+        // The table names each action with its key, as the usage line does.
+        let named = usage.replace(
+            "<KEY>",
+            if action == "set" || action == "unset" {
+                "layout"
+            } else {
+                "exclude"
+            },
+        );
+        let named = named.replace("<VALUE>", "<single\\|monorepo>");
+        assert!(cli.contains(&format!("`{named}`")), "docs/cli.md: {named}");
+    }
+}
+
+#[test]
+fn s002_doc_01_cli_doc_describes_config_and_exclude() {
+    let cli = read("docs/cli.md");
+    for statement in [
+        "### `vegapunk config`",
+        "**Each excluded directory,** from `--exclude`",
+        "`config` checks, in this order",
+        "Running the same command again is always safe",
+        "never partial, and the temporary file may remain",
+        "`config` takes no lock",
+        "| `detection.excluded` |",
+    ] {
+        assert!(cli.contains(statement), "docs/cli.md: {statement}");
+    }
+}
+
+#[test]
+fn s002_doc_01_adr_005_amends_adr_004() {
+    let adr_005 = read("docs/adr/005-manifest-updates.md");
+    assert!(adr_005.contains("- **Amends:** [ADR-004](004-project-manifest.md) rule 6"));
+    assert!(adr_005.contains("7. **Amendment to ADR-004 rule 6.**"));
+    let adr_004 = read("docs/adr/004-project-manifest.md");
+    assert!(adr_004.contains("- **Amended by:** [ADR-005](005-manifest-updates.md) rule 7"));
+}
+
+/// The binary's output for `args` in `dir`, run with an empty environment
+/// except `LLVM_PROFILE_FILE`, as in `vegapunk`.
+fn output_in(dir: &Path, args: &[&str]) -> std::process::Output {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_vegapunk"));
+    command.args(args).current_dir(dir).env_clear();
+    if let Some(profile) = std::env::var_os("LLVM_PROFILE_FILE") {
+        command.env("LLVM_PROFILE_FILE", profile);
+    }
+    command.output().expect("the binary should start")
+}
+
+#[test]
+fn s002_doc_01_readme_examples_match_the_binary() {
+    let parent = tempfile::tempdir().expect("a temporary directory");
+    let dir = parent.path().join("acme");
+    fs::create_dir_all(dir.join("tests/fixtures/legacy")).expect("the tree");
+    fs::write(dir.join("package.json"), "{\"name\":\"acme\"}\n").expect("package.json");
+    fs::write(
+        dir.join("tests/fixtures/legacy/Cargo.toml"),
+        "[package]\nname = \"legacy\"\nversion = \"0.1.0\"\n",
+    )
+    .expect("Cargo.toml");
+    let text = |bytes: Vec<u8>| String::from_utf8(bytes).expect("UTF-8 output");
+    let readme = read("README.md");
+
+    let undecided = output_in(&dir, &["init"]);
+    assert_eq!(undecided.status.code(), Some(2));
+    let created = output_in(&dir, &["init", "--exclude", "tests/fixtures"]);
+    assert_eq!(created.status.code(), Some(0));
+    let session = format!(
+        "$ vegapunk init\n{}\n$ vegapunk init --exclude tests/fixtures\n{}```",
+        text(undecided.stderr),
+        text(created.stdout)
+    );
+    assert!(readme.contains(&session), "README.md lacks:\n{session}");
+
+    let manifest = fs::read_to_string(dir.join(".vegapunk/project.toml")).expect("a manifest");
+    let block = format!("```toml\n{manifest}```");
+    assert!(readme.contains(&block), "README.md lacks:\n{block}");
+
+    let mut changes = String::new();
+    for _ in 0..2 {
+        let changed = output_in(&dir, &["config", "set", "layout", "single"]);
+        assert_eq!(changed.status.code(), Some(0));
+        changes.push_str("$ vegapunk config set layout single\n");
+        changes.push_str(&text(changed.stdout));
+    }
+    let block = format!("{changes}```");
+    assert!(readme.contains(&block), "README.md lacks:\n{block}");
+}
+
+#[test]
+fn s002_doc_01_other_documents_describe_config() {
+    for (document, statement) in [
+        (
+            "docs/security.md",
+            "`vegapunk config` replaces `.vegapunk/project.toml`",
+        ),
+        (
+            "docs/security.md",
+            "two `config` commands that overlap can lose one change",
+        ),
+        ("docs/architecture.md", "project::{init, show, config}"),
+        (
+            "docs/architecture.md",
+            "| [ADR-005](adr/005-manifest-updates.md) |",
+        ),
+        (
+            "docs/roadmap.md",
+            "| 003 | [002](../specs/002-project-configuration/spec.md) |",
+        ),
+        ("AGENTS.md", "`vegapunk config`"),
+        ("README.md", "vegapunk config add exclude"),
+    ] {
+        assert!(
+            read(document).contains(statement),
+            "{document}: {statement}"
         );
     }
 }
