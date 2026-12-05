@@ -7,6 +7,7 @@ use std::io::Write;
 use std::path::Path;
 
 use crate::detect::{self, Detected};
+use crate::discover;
 use crate::error::Error;
 use crate::files;
 use crate::manifest::{self, Change, Layout, Manifest, NameProblem};
@@ -44,7 +45,9 @@ pub fn init(root: &Path, options: &InitOptions, stdout: &mut dyn Write) -> Resul
         exclude: exclude.clone(),
     }))?;
     files::ensure_absent(root)?;
-    let detection = detect::analyze(&files::walk(root, &files::LIMITS, &exclude)?);
+    let listing = files::walk(root, &files::LIMITS, &exclude)?;
+    let detection = detect::analyze(&listing);
+    let findings = discover::findings(&listing);
     if options.layout.is_none() && matches!(detection.layout, Detected::Ambiguous(_)) {
         let repeated = options.name.as_ref().map(|_| name.as_str());
         return Err(Error::LayoutUndecided(report::undecided(
@@ -59,6 +62,7 @@ pub fn init(root: &Path, options: &InitOptions, stdout: &mut dyn Write) -> Resul
         layout: report::layout_view(options.layout, &detection),
         detection: &detection,
         exclude: &exclude,
+        findings: &findings,
     };
     let output = if options.json {
         report::json(&report)
@@ -153,12 +157,15 @@ fn project_name(root: &Path, given: Option<&OsString>) -> Result<String, Error> 
 pub fn show(root: &Path, json: bool, stdout: &mut dyn Write) -> Result<(), Error> {
     let bytes = files::read_manifest(root)?;
     let manifest = manifest::parse(&bytes).map_err(Error::InvalidManifest)?;
-    let detection = detect::analyze(&files::walk(root, &files::LIMITS, &manifest.exclude)?);
+    let listing = files::walk(root, &files::LIMITS, &manifest.exclude)?;
+    let detection = detect::analyze(&listing);
+    let findings = discover::findings(&listing);
     let report = Report {
         name: &manifest.name,
         layout: report::layout_view(manifest.layout, &detection),
         detection: &detection,
         exclude: &manifest.exclude,
+        findings: &findings,
     };
     let output = if json {
         report::json(&report)

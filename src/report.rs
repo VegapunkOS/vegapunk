@@ -6,6 +6,7 @@ use std::io::{self, Write};
 use serde::Serialize;
 
 use crate::detect::{Component, Detected, Detection, GapKind, Reason, RelPath, is_pattern_marker};
+use crate::discover::{Category, Finding, GIT, GitHead};
 use crate::error::Error;
 use crate::files::LIMITS;
 use crate::manifest::{Layout, PATH, SCHEMA};
@@ -73,6 +74,8 @@ pub struct Report<'a> {
     pub detection: &'a Detection,
     /// The excluded directories, sorted (002-PRJ-01).
     pub exclude: &'a [String],
+    /// The repository's findings, sorted (003-DIS-01).
+    pub findings: &'a [Finding],
 }
 
 /// The text report (001-PRJ-02).
@@ -118,6 +121,8 @@ pub fn text(report: &Report<'_>) -> String {
         text.push_str("\nComponents:\n");
         text.push_str(&rows(&report.detection.components));
     }
+    text.push('\n');
+    text.push_str(&repository(report.findings, report.detection.complete()));
     if report.detection.complete() {
         text.push_str("\nDetection: complete\n");
     } else {
@@ -194,12 +199,89 @@ fn rows(components: &[Component]) -> String {
     text
 }
 
+/// The width of the repository section's first column: the longest label,
+/// `Agent instructions`, and three spaces (plan D-06).
+const LABEL_WIDTH: usize = 21;
+
+/// How many evidence paths a row shows before it counts the rest.
+const SHOWN_EVIDENCE: usize = 3;
+
+/// A finding's name for people: Git's says its head (003-REP-01).
+fn finding_name(finding: &Finding) -> String {
+    match &finding.head {
+        Some(GitHead::Branch(branch)) => format!("{GIT}, branch {}", escape(branch)),
+        Some(GitHead::Detached) => format!("{GIT}, detached HEAD"),
+        Some(GitHead::Unknown) => format!("{GIT}, head unknown"),
+        Some(GitHead::File) => format!("{GIT}, .git is a file"),
+        None => finding.name.to_owned(),
+    }
+}
+
+/// The repository section of the text report (003-REP-01, plan D-06).
+fn repository(findings: &[Finding], complete: bool) -> String {
+    let incomplete = if complete {
+        ""
+    } else {
+        " (detection is incomplete)"
+    };
+    if findings.is_empty() {
+        return format!("Repository: nothing found{incomplete}\n");
+    }
+    let names: Vec<String> = findings.iter().map(finding_name).collect();
+    let name_width = names
+        .iter()
+        .map(|name| name.chars().count())
+        .max()
+        .unwrap_or(0)
+        + 3;
+    let mut text = String::from("Repository:\n");
+    let mut previous = None;
+    for (finding, name) in findings.iter().zip(&names) {
+        let label = if previous == Some(finding.category) {
+            ""
+        } else {
+            finding.category.label()
+        };
+        previous = Some(finding.category);
+        let evidence = match finding.evidence.split_at_checked(SHOWN_EVIDENCE) {
+            Some((shown, rest)) if !rest.is_empty() => {
+                format!("{} (+{} more)", list(shown), rest.len())
+            }
+            _ => list(&finding.evidence),
+        };
+        text.push_str(&format!(
+            "  {label:<LABEL_WIDTH$}{name:<name_width$}{evidence}\n"
+        ));
+    }
+    let missing: Vec<&str> = Category::ALL
+        .iter()
+        .filter(|category| {
+            !findings
+                .iter()
+                .any(|finding| finding.category == **category)
+        })
+        .map(|category| category.lowercase())
+        .collect();
+    if !missing.is_empty() {
+        text.push_str(&format!(
+            "  {:<LABEL_WIDTH$}{}{incomplete}\n",
+            "Not found:",
+            missing.join(", ")
+        ));
+    }
+    text
+}
+
 fn gaps(detection: &Detection) -> String {
     detection
         .gaps
         .iter()
         .map(|gap| {
             let what = match gap.kind {
+                // A listed hidden directory has a limit of its own (003-DIS-05).
+                GapKind::EntryLimit if gap.path.has_hidden_component() => {
+                    format!("stopped at {} entries in", thousands(LIMITS.hidden_entries))
+                }
                 GapKind::EntryLimit => {
                     format!("stopped at {} entries in", thousands(LIMITS.entries))
                 }
@@ -274,6 +356,7 @@ pub fn json(report: &Report<'_>) -> String {
                     .collect(),
             })
             .collect(),
+        repository: json_repository(report.findings),
         detection: JsonDetection {
             excluded: report.exclude,
             complete: report.detection.complete(),
@@ -290,7 +373,29 @@ pub fn json(report: &Report<'_>) -> String {
     };
     // Serializing these types cannot fail: every key is a string and every
     // value a string, number, boolean, or null.
-    serde_json::to_string_pretty(&document).map_or_else(|_| String::new(), |json| json + "\n")
+    serde_json::to_string_pretty(&document).map_or_else(
+        |_| String::new(),
+        |json| escape_raw_characters(&json) + "\n",
+    )
+}
+
+/// Writes DEL, the C1 control characters, and every bidirectional
+/// formatting character as JSON `\uXXXX` escapes, so that the raw report
+/// cannot inject terminal sequences or reorder what a terminal shows
+/// (003-REP-03). `serde_json` escapes the other control characters inside
+/// strings, so a newline left in the output is the indentation's. The value
+/// a parser reads is the same: these characters can only appear inside a
+/// string, and all of them are in the Basic Multilingual Plane.
+fn escape_raw_characters(json: &str) -> String {
+    let mut escaped = String::with_capacity(json.len());
+    for character in json.chars() {
+        if crate::text::needs_escape(character) && character != '\n' {
+            escaped.push_str(&format!("\\u{:04x}", u32::from(character)));
+        } else {
+            escaped.push(character);
+        }
+    }
+    escaped
 }
 
 // The JSON report's shape. Field order is key order (001-PRJ-03).
@@ -301,7 +406,86 @@ struct JsonReport<'a> {
     project: JsonProject<'a>,
     layout: JsonLayout,
     components: Vec<JsonComponent>,
+    repository: JsonRepository,
     detection: JsonDetection<'a>,
+}
+
+/// The repository's findings, one array per category, in report order
+/// (003-REP-02).
+#[derive(Serialize)]
+struct JsonRepository {
+    version_control: Vec<JsonVersionControl>,
+    ci: Vec<JsonFinding>,
+    test_configuration: Vec<JsonFinding>,
+    code_quality: Vec<JsonFinding>,
+    agent_instructions: Vec<JsonFinding>,
+    documents: Vec<JsonFinding>,
+}
+
+#[derive(Serialize)]
+struct JsonFinding {
+    name: &'static str,
+    evidence: Vec<String>,
+}
+
+#[derive(Serialize)]
+struct JsonVersionControl {
+    name: &'static str,
+    evidence: Vec<String>,
+    head: Option<JsonHead>,
+}
+
+#[derive(Serialize)]
+struct JsonHead {
+    state: &'static str,
+    branch: Option<String>,
+}
+
+fn json_repository(findings: &[Finding]) -> JsonRepository {
+    let evidence = |finding: &Finding| finding.evidence.iter().map(RelPath::display).collect();
+    let of = |category: Category| -> Vec<JsonFinding> {
+        findings
+            .iter()
+            .filter(|finding| finding.category == category)
+            .map(|finding| JsonFinding {
+                name: finding.name,
+                evidence: evidence(finding),
+            })
+            .collect()
+    };
+    JsonRepository {
+        version_control: findings
+            .iter()
+            .filter(|finding| finding.category == Category::VersionControl)
+            .map(|finding| JsonVersionControl {
+                name: finding.name,
+                evidence: evidence(finding),
+                head: finding.head.as_ref().map(|head| match head {
+                    GitHead::Branch(branch) => JsonHead {
+                        state: "branch",
+                        branch: Some(branch.clone()),
+                    },
+                    GitHead::Detached => JsonHead {
+                        state: "detached",
+                        branch: None,
+                    },
+                    GitHead::Unknown => JsonHead {
+                        state: "unknown",
+                        branch: None,
+                    },
+                    GitHead::File => JsonHead {
+                        state: "file",
+                        branch: None,
+                    },
+                }),
+            })
+            .collect(),
+        ci: of(Category::Ci),
+        test_configuration: of(Category::TestConfiguration),
+        code_quality: of(Category::CodeQuality),
+        agent_instructions: of(Category::AgentInstructions),
+        documents: of(Category::Documents),
+    }
 }
 
 #[derive(Serialize)]
@@ -419,6 +603,333 @@ pub fn write(stdout: &mut dyn Write, text: &str) -> Result<(), Error> {
 mod tests {
     use super::*;
     use crate::detect::{Gap, Listing, RootFile, analyze};
+    use crate::discover::{Category, Finding, GitHead};
+
+    fn finding(category: Category, name: &'static str, evidence: &[&str]) -> Finding {
+        Finding {
+            category,
+            name,
+            evidence: evidence.iter().map(|text| path(text)).collect(),
+            head: None,
+        }
+    }
+
+    fn git(head: GitHead) -> Finding {
+        Finding {
+            head: Some(head),
+            ..finding(Category::VersionControl, "Git", &[".git"])
+        }
+    }
+
+    #[test]
+    fn rep_01_repository_rows() {
+        let findings = [
+            git(GitHead::Branch("main".to_owned())),
+            finding(
+                Category::Ci,
+                "GitHub Actions",
+                &[".github/workflows/ci.yml", ".github/workflows/release.yaml"],
+            ),
+            finding(Category::Ci, "GitLab CI", &[".gitlab-ci.yml"]),
+            finding(Category::CodeQuality, "EditorConfig", &[".editorconfig"]),
+            finding(
+                Category::AgentInstructions,
+                "AGENTS.md",
+                &["AGENTS.md", "crates/web/AGENTS.md"],
+            ),
+            finding(Category::Documents, "README", &["README.md"]),
+        ];
+        assert_eq!(
+            repository(&findings, true),
+            "Repository:\n\
+             \x20 Version control      Git, branch main   .git\n\
+             \x20 CI                   GitHub Actions     .github/workflows/ci.yml, .github/workflows/release.yaml\n\
+             \x20                      GitLab CI          .gitlab-ci.yml\n\
+             \x20 Code quality         EditorConfig       .editorconfig\n\
+             \x20 Agent instructions   AGENTS.md          AGENTS.md, crates/web/AGENTS.md\n\
+             \x20 Documents            README             README.md\n\
+             \x20 Not found:           test configuration\n"
+        );
+    }
+
+    #[test]
+    fn rep_01_git_names_say_the_head() {
+        for (head, name) in [
+            (
+                GitHead::Branch("feature/x".to_owned()),
+                "Git, branch feature/x",
+            ),
+            (GitHead::Detached, "Git, detached HEAD"),
+            (GitHead::Unknown, "Git, head unknown"),
+            (GitHead::File, "Git, .git is a file"),
+        ] {
+            let shown = repository(&[git(head)], true);
+            assert!(
+                shown.starts_with(&format!(
+                    "Repository:\n  Version control      {name}   .git\n"
+                )),
+                "{shown}"
+            );
+        }
+    }
+
+    #[test]
+    fn rep_01_evidence_is_shortened_after_three() {
+        let workflows = ["a.yml", "b.yml", "c.yml", "d.yml", "e.yml"]
+            .map(|name| format!(".github/workflows/{name}"));
+        let evidence: Vec<&str> = workflows.iter().map(String::as_str).collect();
+        let shown = repository(&[finding(Category::Ci, "GitHub Actions", &evidence)], true);
+        assert!(
+            shown.contains(
+                "GitHub Actions   .github/workflows/a.yml, .github/workflows/b.yml, .github/workflows/c.yml (+2 more)\n"
+            ),
+            "{shown}"
+        );
+    }
+
+    #[test]
+    fn rep_01_three_paths_are_not_shortened() {
+        let shown = repository(
+            &[finding(
+                Category::Documents,
+                "License",
+                &["COPYING", "LICENSE-APACHE", "LICENSE-MIT"],
+            )],
+            true,
+        );
+        assert!(
+            shown.contains("License   COPYING, LICENSE-APACHE, LICENSE-MIT\n"),
+            "{shown}"
+        );
+        assert!(!shown.contains("more"), "{shown}");
+    }
+
+    #[test]
+    fn rep_01_not_found_row() {
+        let shown = repository(&[finding(Category::Documents, "README", &["README"])], true);
+        assert!(
+            shown.ends_with(
+                "  Not found:           version control, CI, test configuration, code quality, agent instructions\n"
+            ),
+            "{shown}"
+        );
+        let all: Vec<Finding> = Category::ALL
+            .iter()
+            .map(|category| finding(*category, "X", &["x"]))
+            .collect();
+        assert!(!repository(&all, true).contains("Not found"));
+    }
+
+    #[test]
+    fn rep_01_not_found_when_incomplete() {
+        let shown = repository(
+            &[finding(Category::Documents, "README", &["README"])],
+            false,
+        );
+        assert!(
+            shown.ends_with("agent instructions (detection is incomplete)\n"),
+            "{shown}"
+        );
+    }
+
+    #[test]
+    fn rep_01_nothing_found() {
+        assert_eq!(repository(&[], true), "Repository: nothing found\n");
+        assert_eq!(
+            repository(&[], false),
+            "Repository: nothing found (detection is incomplete)\n"
+        );
+    }
+
+    #[test]
+    fn rep_01_section_comes_between_components_and_detection() {
+        let detection = detect(&["Cargo.toml"]);
+        let findings = [finding(Category::Documents, "README", &["README.md"])];
+        let shown = text(&Report {
+            findings: &findings,
+            ..report("acme", None, &detection)
+        });
+        assert!(
+            shown.ends_with(
+                "Components:\n  .   Rust   Cargo.toml\n\
+                 \n\
+                 Repository:\n\
+                 \x20 Documents            README   README.md\n\
+                 \x20 Not found:           version control, CI, test configuration, code quality, agent instructions\n\
+                 \n\
+                 Detection: complete\n"
+            ),
+            "{shown}"
+        );
+    }
+
+    #[test]
+    fn rep_03_repository_names_are_escaped() {
+        let shown = repository(
+            &[
+                git(GitHead::Branch("a\u{202e}b".to_owned())),
+                finding(
+                    Category::Ci,
+                    "GitHub Actions",
+                    &[".github/workflows/a\tb.yml"],
+                ),
+            ],
+            true,
+        );
+        assert!(shown.contains("Git, branch a\\u{202e}b"), "{shown}");
+        assert!(shown.contains(".github/workflows/a\\tb.yml"), "{shown}");
+        assert!(
+            !shown.contains('\u{202e}') && !shown.contains('\t'),
+            "{shown:?}"
+        );
+    }
+
+    #[test]
+    fn rep_03_json_escapes_bidirectional_characters() {
+        let detection = detect(&[]);
+        let findings = [finding(
+            Category::Ci,
+            "GitHub Actions",
+            &[".github/workflows/a\u{202e}b.yml"],
+        )];
+        let shown = json(&Report {
+            findings: &findings,
+            ..report("acme\u{2066}", None, &detection)
+        });
+        assert!(
+            !shown.contains('\u{202e}') && !shown.contains('\u{2066}'),
+            "{shown}"
+        );
+        assert!(
+            shown.contains("a\\u202eb.yml") && shown.contains("acme\\u2066"),
+            "{shown}"
+        );
+        let value: serde_json::Value = serde_json::from_str(&shown).unwrap();
+        assert_eq!(
+            at(&value, "/repository/ci/0/evidence/0"),
+            ".github/workflows/a\u{202e}b.yml"
+        );
+        assert_eq!(at(&value, "/project/name"), "acme\u{2066}");
+    }
+
+    #[test]
+    fn rep_03_json_escapes_delete_and_c1_controls() {
+        let detection = detect(&[]);
+        let name = ".github/workflows/a\u{7f}b\u{9b}c\u{85}d.yml";
+        let findings = [finding(Category::Ci, "GitHub Actions", &[name])];
+        let shown = json(&Report {
+            findings: &findings,
+            ..report("acme", None, &detection)
+        });
+        assert!(
+            !shown.chars().any(|c| c.is_control() && c != '\n'),
+            "{shown:?}"
+        );
+        assert!(shown.contains("a\\u007fb\\u009bc\\u0085d.yml"), "{shown}");
+        let value: serde_json::Value = serde_json::from_str(&shown).unwrap();
+        assert_eq!(at(&value, "/repository/ci/0/evidence/0"), name);
+    }
+
+    #[test]
+    fn rep_02_json_repository_shape() {
+        let detection = detect(&[]);
+        let workflows: Vec<String> = (0..5)
+            .map(|n| format!(".github/workflows/{n}.yml"))
+            .collect();
+        let evidence: Vec<&str> = workflows.iter().map(String::as_str).collect();
+        let findings = [
+            git(GitHead::Branch("main".to_owned())),
+            Finding {
+                head: None,
+                ..finding(Category::VersionControl, "Jujutsu", &[".jj"])
+            },
+            finding(Category::Ci, "GitHub Actions", &evidence),
+        ];
+        let shown = json(&Report {
+            findings: &findings,
+            ..report("acme", None, &detection)
+        });
+        let value: serde_json::Value = serde_json::from_str(&shown).unwrap();
+        let repository = at(&value, "/repository");
+        let keys: Vec<&str> = repository
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        // serde_json's map is sorted; the raw text shows the real order.
+        assert_eq!(keys.len(), 6);
+        let order = [
+            "\"version_control\"",
+            "\"ci\"",
+            "\"test_configuration\"",
+            "\"code_quality\"",
+            "\"agent_instructions\"",
+            "\"documents\"",
+            "\"detection\"",
+        ];
+        let positions: Vec<usize> = std::iter::once("\"components\"")
+            .chain(order)
+            .map(|key| shown.find(key).unwrap())
+            .collect();
+        assert!(positions.is_sorted(), "{shown}");
+        assert_eq!(at(repository, "/version_control/0/name"), "Git");
+        assert_eq!(at(repository, "/version_control/0/evidence/0"), ".git");
+        assert_eq!(at(repository, "/version_control/0/head/state"), "branch");
+        assert_eq!(at(repository, "/version_control/0/head/branch"), "main");
+        assert!(at(repository, "/version_control/1/head").is_null());
+        assert_eq!(
+            at(repository, "/ci/0/evidence").as_array().unwrap().len(),
+            5
+        );
+        assert!(
+            at(repository, "/ci/0/head").is_null() && at(repository, "/ci/0").get("head").is_none()
+        );
+        assert_eq!(at(repository, "/documents"), &serde_json::json!([]));
+        for (head, state) in [
+            (GitHead::Detached, "detached"),
+            (GitHead::Unknown, "unknown"),
+            (GitHead::File, "file"),
+        ] {
+            let shown = json(&Report {
+                findings: &[git(head)],
+                ..report("acme", None, &detection)
+            });
+            let value: serde_json::Value = serde_json::from_str(&shown).unwrap();
+            assert_eq!(
+                at(&value, "/repository/version_control/0/head/state"),
+                state
+            );
+            assert!(at(&value, "/repository/version_control/0/head/branch").is_null());
+        }
+    }
+
+    #[test]
+    fn rep_02_discovery_gap_text() {
+        let mut listing = Listing {
+            markers: vec![path("Cargo.toml")],
+            ..Listing::default()
+        };
+        listing.gaps.push(Gap {
+            kind: GapKind::EntryLimit,
+            path: path(".github/workflows"),
+        });
+        let detection = analyze(&listing);
+        let shown = text(&report("acme", None, &detection));
+        assert!(
+            shown.ends_with(
+                "Repository: nothing found (detection is incomplete)\n\
+                 \n\
+                 Detection: incomplete\n\
+                 \x20 stopped at 1,000 entries in: .github/workflows\n"
+            ),
+            "{shown}"
+        );
+        assert!(
+            shown.contains("Layout:    single, detected from Cargo.toml\n"),
+            "{shown}"
+        );
+    }
 
     /// The JSON value at `pointer`, or null.
     fn at<'a>(value: &'a serde_json::Value, pointer: &str) -> &'a serde_json::Value {
@@ -442,6 +953,7 @@ mod tests {
             layout: layout_view(decision, detection),
             detection,
             exclude: &[],
+            findings: &[],
         }
     }
 
@@ -473,6 +985,8 @@ mod tests {
              \x20                TypeScript   apps/web/tsconfig.json\n\
              \x20 infra          Terraform    infra/main.tf (+3 more)\n\
              \x20 services/api   Rust         services/api/Cargo.toml\n\
+             \n\
+             Repository: nothing found\n\
              \n\
              Detection: complete\n"
         );

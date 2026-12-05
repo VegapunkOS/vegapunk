@@ -138,6 +138,8 @@ fn prj_01_reports_and_changes_nothing() {
          Components:\n\
          \x20 .   Rust   Cargo.toml\n\
          \n\
+         Repository: nothing found\n\
+         \n\
          Detection: complete\n"
     );
     assert_eq!(snapshot(dir.path()), before);

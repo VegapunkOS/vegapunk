@@ -15,7 +15,7 @@ Each goal produces one specification under `specs/`. Spec numbers start at 000, 
 | 001 | [000](../specs/000-foundation/spec.md) | Foundation | Done ([#1](https://github.com/VegapunkOS/vegapunk/pull/1)) |
 | 002 | [001](../specs/001-project-manifest/spec.md) | Project Manifest, with technology and layout detection | Done ([#2](https://github.com/VegapunkOS/vegapunk/pull/2)) |
 | 003 | [002](../specs/002-project-configuration/spec.md) | Project Configuration: excluded directories and `vegapunk config` | Done ([#3](https://github.com/VegapunkOS/vegapunk/pull/3)) |
-| 004 | 003 | Repository Discovery | Planned |
+| 004 | [003](../specs/003-repository-discovery/spec.md) | Repository Discovery | In review ([#4](https://github.com/VegapunkOS/vegapunk/pull/4)) |
 | 005 | 004 | Adaptive Project Inception | Planned |
 | 006 | 005 | Project Doctor | Planned |
 | 007 | 006 | Capability Profiles | Planned |
@@ -63,6 +63,7 @@ Phases group the increments by capability. Component IDs, such as INC-01, are re
 - **Scope of goal 002 (maintainer, 2026-12-04):** the Project Manifest increment also detects the technologies and the layout of an existing repository, from file names and workspace declarations, which is the first slice of INC-02 and INC-07. When the files do not settle the layout, Vegapunk asks through the exact command that answers it, never through an interactive prompt. Goal 004 (Repository Discovery) keeps the deeper discovery: CI, tests, conventions, and architecture.
 - **Scope of goal 003 (decided under the maintainer's delegation, 2026-12-04):** the Project Configuration increment records the decisions detection cannot make: directories excluded from detection, in the manifest's `detection.exclude`, and a `vegapunk config` command that changes the layout and the exclusions safely ([ADR-005](adr/005-manifest-updates.md)). Profiles, policies, and per-user settings stay with later goals.
 - **Security gate for goal 004 (R07):** discovery reads files and runs nothing, Git included, and records no secrets ([security baseline](security.md), section 5).
+- **Scope of goal 004 (decided under the maintainer's delegation, 2026-12-05):** the Repository Discovery increment reports, beside the components, the repository's version control with its branch, CI, test configuration, code-quality tools, agent instructions, and documents, learned from names and from `.git/HEAD` alone ([ADR-006](adr/006-discovery-reads-names.md)). Judging those findings is goal 006's; tools configured inside other files, frameworks, and databases stay with later goals.
 
 ### Phase 02 · Engineering Standards
 

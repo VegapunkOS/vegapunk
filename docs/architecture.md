@@ -10,7 +10,7 @@ If this document and the code disagree, the code is right and this document has 
 
 ## 1. Current implementation
 
-Vegapunk is a single Rust binary, `vegapunk`, with three commands ([cli.md](cli.md)). `vegapunk init` makes the current directory a Vegapunk project by creating its manifest, `.vegapunk/project.toml`. `vegapunk project` reads the manifest and reports what Vegapunk detects in the directory: technologies, components, and whether it is a monorepo ([project.md](project.md)). `vegapunk config` changes one decision in the manifest: the layout, or a directory excluded from detection.
+Vegapunk is a single Rust binary, `vegapunk`, with three commands ([cli.md](cli.md)). `vegapunk init` makes the current directory a Vegapunk project by creating its manifest, `.vegapunk/project.toml`. `vegapunk project` reads the manifest and reports what Vegapunk detects in the directory: technologies, components, and whether it is a monorepo, and what it discovers about the repository: version control, CI, test configuration, code-quality tools, agent instructions, and documents ([project.md](project.md)). `vegapunk config` changes one decision in the manifest: the layout, or a directory excluded from detection.
 
 ### Components
 
@@ -22,6 +22,7 @@ The modules follow a logical ports-and-adapters split inside one package (R10): 
                                          │              ├─► files     (filesystem: walk, read, create)
                                          │              ├─► manifest  (domain: parse, validate, render)
                                          │              ├─► detect    (domain: markers, layout rule)
+                                         │              ├─► discover  (domain: repository findings)
                                          │              └─► report    (text and JSON) ──► standard output
                                          ▼
                               error::Status ──► process exit code; diagnostics ──► standard error
@@ -34,6 +35,7 @@ The modules follow a logical ports-and-adapters split inside one package (R10): 
 | `src/project.rs` | Application | `init`, `show`, and `config`: coordinate the manifest, detection, the report, and the filesystem. |
 | `src/manifest.rs` | Domain | The manifest: parsing, validation, rendering, and the changes `config` makes. No I/O. |
 | `src/detect.rs` | Domain | The marker table, components, workspace declarations, and the layout rule. No I/O. |
+| `src/discover.rs` | Domain | The discovery markers, the head of `.git/HEAD`, and the repository's findings ([ADR-006](adr/006-discovery-reads-names.md)). No I/O. |
 | `src/report.rs` | Interface | The report as text and JSON, the undecided-layout message, and writing requested output. |
 | `src/files.rs` | Infrastructure | The only module that touches the filesystem: the bounded walk, reading the manifest, creating it, and replacing it safely. |
 | `src/text.rs` | Interface | Escaping of untrusted text. |
@@ -55,7 +57,7 @@ The modules follow a logical ports-and-adapters split inside one package (R10): 
 
 ## 2. Architecture decisions
 
-These decisions shape the architecture. ADR-001 to ADR-005 are accepted. Under the [ADR lifecycle](adr/README.md#lifecycle), a later proposed ADR may be relied on only by the specification that introduces it, until it is accepted.
+These decisions shape the architecture. ADR-001 to ADR-005 are accepted; ADR-006 is proposed. Under the [ADR lifecycle](adr/README.md#lifecycle), a later proposed ADR may be relied on only by the specification that introduces it, until it is accepted.
 
 | Decision | Status | Summary |
 |---|---|---|
@@ -64,6 +66,7 @@ These decisions shape the architecture. ADR-001 to ADR-005 are accepted. Under t
 | [ADR-003](adr/003-exit-code-contract.md) | Accepted | Exit codes separate negative outcomes (1), usage errors (2), and runtime errors (3). Introduced and implemented by Spec 000. |
 | [ADR-004](adr/004-project-manifest.md) | Accepted | `.vegapunk/project.toml`, a schema-versioned TOML manifest, records a project's decisions and only its decisions. Introduced and implemented by Spec 001. |
 | [ADR-005](adr/005-manifest-updates.md) | Accepted | Vegapunk changes a manifest only through an explicit command, and only when the file is canonical. Introduced and implemented by Spec 002; amends ADR-004 rule 6 for schemas not yet released. |
+| [ADR-006](adr/006-discovery-reads-names.md) | Proposed | Detection and discovery learn from names, read a file only when a specification names it and its use, and never run anything; of Git's metadata, only `.git/HEAD` is read. Introduced and implemented by Spec 003. |
 
 Decisions not yet made. Each will be settled by the increment that first needs it:
 

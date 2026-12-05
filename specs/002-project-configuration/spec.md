@@ -65,7 +65,7 @@ Test names follow Spec 001's rule. Where an earlier spec uses the same prefix (C
 | ID | Requirement |
 |---|---|
 | 002-CFG-01 | The manifest may have a `detection` table with an `exclude` key: an array of strings, each an excluded directory. `detection` must be a table and `exclude` an array of strings; no other key is allowed in `detection` (001-MAN-04 still applies). The schema stays 0. |
-| 002-CFG-02 | An excluded directory is a relative path of 1 to 255 characters, with components separated by `/`. It has no empty component, no `.` or `..` component, no leading or trailing `/`, and no control character. A manifest that breaks this, or lists a path twice, is invalid (001-PRJ-05), with the position of the offending value. |
+| 002-CFG-02 | An excluded directory is a relative path of 1 to 255 characters, with components separated by `/`. It has no empty component, no `.` or `..` component, no leading or trailing `/`, and no control character. A manifest that breaks this, or lists a path twice, is invalid (001-PRJ-05), with the position of the offending value. Spec 003 narrows this rule: a path has no Unicode bidirectional formatting character either (003-REP-03). |
 | 002-CFG-03 | Vegapunk writes `exclude` sorted by bytes, each path once, and leaves the `detection` table out when nothing is excluded. The same decisions always produce the same bytes (001-MAN-06). |
 | 002-CFG-04 | Vegapunk never writes a manifest larger than 64 KiB, the limit it reads (001-MAN-01). A request whose manifest would be larger is a usage error (2) and writes nothing. |
 
