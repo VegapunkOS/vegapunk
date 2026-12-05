@@ -256,12 +256,13 @@ impl fmt::Display for Error {
     }
 }
 
-/// Escapes every control character except newline and tab, so that input
-/// echoed in a diagnostic cannot inject terminal escape sequences.
+/// Escapes every control character except newline and tab, and every
+/// bidirectional formatting character, so that input echoed in a diagnostic
+/// cannot inject terminal escape sequences or reorder the text (003-REP-03).
 fn escape_controls(text: &str) -> String {
     let mut escaped = String::with_capacity(text.len());
     for character in text.chars() {
-        if character.is_control() && character != '\n' && character != '\t' {
+        if crate::text::needs_escape(character) && character != '\n' && character != '\t' {
             escaped.extend(character.escape_default());
         } else {
             escaped.push(character);
@@ -531,6 +532,19 @@ mod tests {
         let shown = Error::Usage(raw).to_string();
         assert!(
             shown.contains("bad \\u{1b}[31m value\\u{9b}\nsecond\tline"),
+            "{shown:?}"
+        );
+    }
+
+    #[test]
+    fn rep_03_usage_errors_escape_bidirectional_characters() {
+        let raw = clap::Command::new("vegapunk").error(
+            clap::error::ErrorKind::InvalidValue,
+            "bad \u{202e}value\u{2066}\nsecond",
+        );
+        let shown = Error::Usage(raw).to_string();
+        assert!(
+            shown.contains("bad \\u{202e}value\\u{2066}\nsecond"),
             "{shown:?}"
         );
     }

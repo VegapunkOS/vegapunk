@@ -281,6 +281,15 @@ fn cli_06_control_characters_in_arguments_are_escaped_in_errors() {
 }
 
 #[test]
+fn rep_03_bidirectional_characters_in_arguments_are_escaped() {
+    let output = run(["a\u{202e}b"]);
+    assert_usage_error(&output);
+    let stderr = text(&output.stderr);
+    assert!(!stderr.contains('\u{202e}'), "stderr: {stderr:?}");
+    assert!(stderr.contains("a\\u{202e}b"), "stderr: {stderr}");
+}
+
+#[test]
 fn s001_cli_05_tabs_are_escaped() {
     // Replaces Spec 000's test that tabs were kept: 001-CLI-05 escapes every
     // control character, which still satisfies 000-CLI-06.

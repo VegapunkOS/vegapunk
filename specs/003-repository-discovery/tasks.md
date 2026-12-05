@@ -48,16 +48,16 @@ RD-001 and RD-002 can run in parallel.
 
 ### Task 1 · RD-001 · Escaping bidirectional characters
 
-- **Status:** Not started
+- **Status:** Done. Usage errors use the same rule: `error::escape_controls`, the second line of defense for clap's messages, now calls `text::needs_escape` (`rep_03_usage_errors_escape_bidirectional_characters`, red first). `rep_03_bidirectional_characters_in_arguments_are_escaped` in `tests/cli.rs` was written after `escape` changed, so it is a regression test.
 - **Depends on:** nothing
 - **Size:** S
 - **Covers:** 003-REP-03, text part (plan D-06)
 - **Deliverables:** `src/text.rs`.
 
-- [ ] **Step 1: Write the failing tests:** `rep_03_bidirectional_characters_are_escaped` (each of U+061C, U+200E, U+200F, U+202A to U+202E, U+2066 to U+2069 becomes `\u{…}`; U+200D, a joiner, and ordinary letters stay); `rep_03_quoted_escapes_bidirectional_characters`.
-- [ ] **Step 2: Run** `cargo test --locked --lib text`: failures.
-- [ ] **Step 3: Implement** in `escape`, which `quoted` uses.
-- [ ] **Step 4: Run** the tests and `scripts/check`. **Commit:** `Escape bidirectional formatting characters in text output`.
+- [x] **Step 1: Write the failing tests:** `rep_03_bidirectional_characters_are_escaped` (each of U+061C, U+200E, U+200F, U+202A to U+202E, U+2066 to U+2069 becomes `\u{…}`; U+200D, a joiner, and ordinary letters stay); `rep_03_quoted_escapes_bidirectional_characters`.
+- [x] **Step 2: Run** `cargo test --locked --lib text`: failures.
+- [x] **Step 3: Implement** in `escape`, which `quoted` uses.
+- [x] **Step 4: Run** the tests and `scripts/check`. **Commit:** `Escape bidirectional formatting characters in text output`.
 
 **Done when:** the tests pass and every existing escaping test still passes.
 
