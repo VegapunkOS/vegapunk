@@ -128,15 +128,6 @@ pub struct Input<'a> {
     pub can_have_effect: &'a dyn Fn(&RelPath) -> bool,
 }
 
-impl std::fmt::Debug for Input<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Input")
-            .field("manifest", self.manifest)
-            .field("temporary", self.temporary)
-            .finish_non_exhaustive()
-    }
-}
-
 /// Where a check looks (005-CHK-06): anywhere the walk goes outside hidden
 /// directories, and these directories.
 #[derive(Debug, Clone, Copy)]

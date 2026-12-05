@@ -1109,6 +1109,23 @@ mod tests {
     }
 
     #[test]
+    fn s005_det_01_entered() {
+        let entered = |text: &str| super::entered(&RelPath::from_bytes(text.as_bytes().to_vec()));
+        for path in [".github", ".github/workflows", ".git", "src", "a/b"] {
+            assert!(entered(path), "{path}");
+        }
+        for path in [
+            ".vscode",
+            ".github/workflows/x",
+            "node_modules",
+            "a/target",
+            "a/.x",
+        ] {
+            assert!(!entered(path), "{path}");
+        }
+    }
+
+    #[test]
     fn chk_02_temporary() {
         let dir = tempfile::tempdir().unwrap();
         assert_eq!(temporary(dir.path()), Temporary::Absent);

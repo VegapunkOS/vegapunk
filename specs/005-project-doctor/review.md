@@ -43,7 +43,10 @@ The author compared `docs/cli.md`, `docs/project.md`, `docs/security.md`, `docs/
 **Mutation testing.** `cargo mutants` 27.1.0, restricted with `--in-diff` to the lines this spec changed in `src/` (`git diff 86863e2...HEAD`), with `-j 1` for want of disk space and the 100,001-file test skipped as before.
 
 - **A first attempt** stopped at the baseline: `int_06_diagnostics_survive_few_descriptors` (Spec 004) failed inside cargo-mutants, whose children inherit open descriptors, so a process limited to four could not start. The test now skips itself when `vegapunk --version` cannot run under the same limit (commit `b8a0d1c`, on goal 005's branch, merged here).
-- **Run 1** (commit `3e612a8`): 137 mutants, 107 caught, 25 unviable, 5 missed. The `evidence` of the `layout`, `detection`, and `exclusions` checks was never asserted, and `files::temporary` could report "not found" for an error it cannot classify; both are now tested (`chk_04_detection_advice_by_gap_kind`, the `layout` and `exclusions` evidence assertions, `chk_02_temporary_that_cannot_be_checked`).
+- **Run 1** (commit `60541cf`): 137 mutants, 107 caught, 25 unviable, 5 missed. The `evidence` of the `layout`, `detection`, and `exclusions` checks was never asserted, and `files::temporary` could report "not found" for an error it cannot classify; both are now tested (`chk_04_detection_advice_by_gap_kind`, the `layout` and `exclusions` evidence assertions, `chk_02_temporary_that_cannot_be_checked`).
+- **Run 2** (commit `e13282b`, restricted to the lines the round-1 fixes changed in `src/`): 64 mutants, 50 caught, 12 unviable, 2 missed. `files::entered` replaced by `true` survived, because only a test closure stood in for it in the doctor's tests; `s005_det_01_entered` now tests it directly, and was checked to fail on that mutant. The other was the hand-written `Debug` of `doctor::Input`, which nothing needs; it is gone.
+
+No mutant of this spec's code survives.
 
 ## 5. Code review, round 1
 
