@@ -1,6 +1,6 @@
 # Security Baseline v0
 
-This is Vegapunk's initial threat model. It describes the system as implemented today and sets the rules that later capabilities must follow. Research track R07 (Security & Governance) will replace the provisional parts. Until then, anything that depends on R07 stays unimplemented.
+This is Vegapunk's initial threat model. It describes the system as implemented today and sets the rules that later capabilities must follow. Research track R07 (Security & Governance) was delivered on 2026-12-05 as a candidate design ([report](research/R07-security-governance.md)). Its candidate decisions bind only once an ADR or a specification adopts them, in the increment that first needs them (section 6). Until then, anything that depends on them stays unimplemented.
 
 To report a vulnerability, see [SECURITY.md](../SECURITY.md).
 
@@ -87,7 +87,8 @@ These rules bind every specification that crosses a boundary for the first time.
 
 ### Executing code
 
-- Vegapunk does not execute project commands, extensions, or agents until R07 defines the execution trust policy: what may run, with which permissions, under which isolation, and who approves it.
+- Vegapunk does not execute project commands, extensions, or agents until an ADR defines the execution trust policy: what may run, with which permissions, under which isolation, and who approves it. R07 supplies the inputs (section 6).
+- Inspecting a repository never runs its code. Building, testing, or running a tool in a repository can execute code that the repository controls, such as Cargo build scripts, package scripts, or the repository's own Git configuration. Discovery therefore reads files and runs nothing, Git included, until the execution trust policy authorizes more (R07, sections 7 and 10).
 - Once allowed, execution is opt-in and declared explicitly in project configuration. Vegapunk never discovers and runs binaries on its own, for example by scanning `PATH`.
 - Output from executed code is untrusted. It is limited in size and time and validated before use.
 
@@ -97,12 +98,17 @@ These rules bind every specification that crosses a boundary for the first time.
 
 ## 6. Decisions waiting on R07
 
-- **Execution trust policy.** The Engineering Checks increment needs it before running any project tool.
-- **Isolation mechanism** for agents and extensions: OS sandboxing, containers, or virtual machines, and what is supported on each platform.
-- **Credential brokering:** how an extension or agent receives exactly the credentials it is granted, and nothing else.
-- **Network policy** for executed code.
-- **Integrity of evidence:** how to detect tampering with Vegapunk's records.
-- **Decisions that are never delegated:** which approvals always require a person.
+R07 informs these decisions but does not settle them: its decisions are candidates, and some of its questions need prototypes on each platform. Each one is decided by an ADR in the increment that first needs it.
+
+| Decision | What R07 proposes | Decided |
+|---|---|---|
+| **Execution trust policy:** what may run, with which permissions, and who approves it | Running a repository's builds and tests is running untrusted code. A manual run the user starts is not equivalent to a secure automated run. At the assisted levels, nothing runs automatically. | Before the Engineering Checks increment (goal 008) runs any project tool |
+| **Isolation mechanism** for agents and extensions | Declare the isolation a task needs and select an existing runtime that provides it; never downgrade silently (R07-03). Which runtime on which platform is open. | Before Phase 04 runs any agent |
+| **Credential brokering:** a process receives exactly the credentials it is granted | Short-lived grants bound to a task, an audience, and an expiry, through existing secret stores, never a Vegapunk vault (R07-02, R07-06). Broker integration is open. | Before an extension or agent receives a credential |
+| **Network policy** for executed code | Denied by default for build and test code | With the isolation mechanism |
+| **Integrity of evidence:** detecting tampering with Vegapunk's records | Structured events bound to revisions. A local hash chain cannot prevent a full rewrite, so higher trust needs an independent checkpoint. | Phase 05 |
+| **Decisions that are never delegated:** which approvals always require a person | Builders never accept their own work or change the acceptance baseline (R07-01, R07-05). An approval names the action, the revision, and an expiry. Autonomy is set per project, action, and environment. | Before the specification increments record approvals, and before Phase 04 |
+| **Policy engine** | Typed Rust rules first. Cedar or OPA only when policies must be configured outside the code, and never both. | When the first configurable policy appears (Phase 02, STD-04) |
 
 ## 7. Supply chain
 
@@ -120,3 +126,16 @@ These rules bind every specification that crosses a boundary for the first time.
   - branch protection on `main`: both CI jobs must pass on a branch that is up to date with `main`, and force pushes and deletion are blocked. Administrators can still bypass it in an emergency;
   - secret scanning with push protection;
   - private vulnerability reporting ([SECURITY.md](../SECURITY.md)).
+
+## 8. R07 scenarios covered so far
+
+R07 (section 11) lists security acceptance scenarios for every phase. These are the ones that apply to what Specs 000 to 002 built, and the control and tests that cover each. The others start to apply when Vegapunk first crosses the boundary they test.
+
+| R07 scenario | Control | Tests |
+|---|---|---|
+| SEC-F01: help and version work without credentials or network | No network code: the standard library's sockets and name resolution are banned, and so are networking crates. Vegapunk reads no environment variables. | `rob_04_version_works_with_an_empty_environment`, `s001_cli_04_files_module_starts_no_process_and_uses_no_network`, and the CI step that runs `--version`, `--help`, `init`, and `project` with an empty environment |
+| SEC-F02: malformed command-line input | Typed usage errors, exit code 2, never a panic | `rob_01_rob_03_cli_05_arbitrary_arguments`, `cli_04_unknown_flag_is_named_and_exits_2`, `rob_01_invalid_utf8_argument_is_a_usage_error` |
+| SEC-F03: CI for an untrusted pull request | Runs on `pull_request`, never `pull_request_target`, with a read-only token, no secrets, checkout credentials not persisted, and actions pinned to full commit SHAs (section 7) | `eng_06_ci_actions_are_pinned_and_the_token_is_read_only`, `doc_03_ci_runs_untrusted_code_without_secrets` |
+| SEC-I01: a repository asks for a script to be run | Nothing read is executed or passed to another program. `std::process::Command` is banned outside tests. | `s001_cli_04_files_module_starts_no_process_and_uses_no_network` |
+| SEC-I02: a manifest write follows a symbolic link out of the project | A `.vegapunk` or a manifest that is a symbolic link is refused, and `init` refuses anything named `.vegapunk` | `s002_fs_01_linked_vegapunk_is_refused`, `cmd_02_manifest_problems`, `prj_05_wrong_file_types_are_refused_without_waiting`, `ini_04_anything_named_vegapunk_blocks` |
+| SEC-I03: an oversized or malformed configuration | A bounded error, and the existing manifest is left as it was | `prj_05_invalid_manifests`, `cfg_04_config_size_boundary`, `cmd_04_non_canonical_is_refused` |

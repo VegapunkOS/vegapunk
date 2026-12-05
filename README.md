@@ -84,6 +84,7 @@ When the files do not settle whether a repository is one project or a monorepo, 
 | [Command line](docs/cli.md) | Commands, options, reports, and exit codes |
 | [Projects](docs/project.md) | The manifest format, excluded directories, and the detection rules |
 | [Decisions](docs/adr/README.md) | Architecture decision records |
+| [Research](docs/research/README.md) | Research reports kept as inputs to decisions |
 | [Specifications](specs/) | One directory per increment: spec, plan, tasks, and review |
 
 ## Contributing

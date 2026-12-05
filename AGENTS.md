@@ -31,7 +31,7 @@ Instructions for coding agents working on Vegapunk. This file is an entry point.
 | `tests/docs.rs` | Checks that the documents match the code and the binary they describe |
 | `tests/supply_chain.rs` | Dependency checks that `cargo-deny` does not make |
 | `specs/NNN-slug/` | One increment: `spec.md` (what), `plan.md` (how), `tasks.md`, `review.md` |
-| `docs/` | [Constitution](docs/constitution.md), [architecture](docs/architecture.md), [roadmap](docs/roadmap.md), [security](docs/security.md), [CLI contract](docs/cli.md), [projects and detection](docs/project.md), [ADRs](docs/adr/README.md) |
+| `docs/` | [Constitution](docs/constitution.md), [architecture](docs/architecture.md), [roadmap](docs/roadmap.md), [security](docs/security.md), [CLI contract](docs/cli.md), [projects and detection](docs/project.md), [ADRs](docs/adr/README.md), [research reports](docs/research/README.md) (inputs, not decisions) |
 
 ## Working rules
 

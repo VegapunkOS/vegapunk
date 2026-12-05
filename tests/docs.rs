@@ -375,6 +375,63 @@ fn doc_03_security_baseline_covers_the_threat_model() {
 }
 
 #[test]
+fn doc_03_security_baseline_cites_tests_that_exist() {
+    let security = read("docs/security.md");
+    let marker = "## 8. R07 scenarios covered so far";
+    assert!(
+        security.contains(marker),
+        "docs/security.md lacks: {marker}"
+    );
+    let section = security.split(marker).nth(1).unwrap_or_default();
+    let sources: String = rust_files("src")
+        .into_iter()
+        .chain(rust_files("tests"))
+        .map(|file| read(&file))
+        .collect();
+    let rows: Vec<&str> = section
+        .lines()
+        .filter(|line| line.starts_with("| SEC-"))
+        .collect();
+    assert!(rows.len() >= 6, "{rows:?}");
+    for row in rows {
+        let tests = row
+            .trim_end_matches(" |")
+            .rsplit(" | ")
+            .next()
+            .unwrap_or_default();
+        let names: Vec<&str> = tests
+            .split('`')
+            .skip(1)
+            .step_by(2)
+            .filter(|name| name.contains('_') && !name.contains(' '))
+            .collect();
+        assert!(!names.is_empty(), "no test named in: {row}");
+        for name in names {
+            assert!(
+                sources.contains(&format!("fn {name}(")),
+                "docs/security.md cites a test that does not exist: {name}"
+            );
+        }
+    }
+}
+
+#[test]
+fn doc_03_ci_runs_untrusted_code_without_secrets() {
+    // docs/security.md, sections 7 and 8 (R07 SEC-F03).
+    let ci = read(".github/workflows/ci.yml");
+    assert!(ci.contains("\n  pull_request:\n"));
+    assert!(!ci.contains("pull_request_target"));
+    assert!(!ci.contains("secrets."));
+    let checkouts = ci.matches("uses: actions/checkout@").count();
+    assert!(checkouts > 0);
+    assert_eq!(
+        ci.matches("persist-credentials: false").count(),
+        checkouts,
+        "every checkout must not persist credentials"
+    );
+}
+
+#[test]
 fn doc_04_foundation_adrs_are_decided_and_every_adr_has_a_status() {
     let index = read("docs/adr/README.md");
     for row in index.lines().filter(|line| line.starts_with("| [0")) {
