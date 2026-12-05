@@ -161,10 +161,10 @@ pub const LISTED_HIDDEN: [&str; 7];
 - **Covers:** AC-015, AC-016
 - **Deliverables:** `review.md`.
 
-- [ ] Dogfooding on this repository (AC-015).
-- [ ] Traceability: every requirement ID has a test named after it.
-- [ ] Mutation testing restricted to this spec's lines, and coverage.
-- [ ] Up to two Codex review rounds on the code; each finding fixed test first or accepted with a reason.
-- [ ] Push, the pull request, and CI, when the maintainer authorizes them; ADR-006 is ratified by the maintainer at merge.
+- [x] Dogfooding on this repository (AC-015).
+- [x] Traceability: every requirement ID has a test named after it.
+- [x] Mutation testing restricted to this spec's lines, and coverage.
+- [x] Up to two Codex review rounds on the code; each finding fixed test first or accepted with a reason.
+- [x] Push, the pull request, and CI, when the maintainer authorizes them. ADR-006 is ratified by the maintainer at merge.
 
 **Done when:** every acceptance criterion has its evidence in review.md.
