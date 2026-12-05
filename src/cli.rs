@@ -63,6 +63,11 @@ fn command() -> Command {
                 .arg(json()),
         )
         .subcommand(
+            Command::new("doctor")
+                .about("Check whether Vegapunk can work with the project, and what to look at")
+                .arg(json()),
+        )
+        .subcommand(
             Command::new("config")
                 .about("Change a decision recorded in the project's manifest")
                 .subcommand_required(true)
@@ -135,7 +140,7 @@ where
     T: Into<OsString> + Clone,
 {
     match execute(args, current_dir, interview_streams, stdout) {
-        Ok(()) => Status::Success,
+        Ok(status) => status,
         Err(error) => {
             // If standard error cannot be written either, nothing else can
             // report the failure; the exit code still does.
@@ -150,7 +155,7 @@ fn execute<I, T>(
     current_dir: io::Result<PathBuf>,
     interview_streams: &mut dyn FnMut() -> Result<Streams, Error>,
     stdout: &mut dyn Write,
-) -> Result<(), Error>
+) -> Result<Status, Error>
 where
     I: IntoIterator<Item = T>,
     T: Into<OsString> + Clone,
@@ -163,7 +168,7 @@ where
                 ErrorKind::DisplayHelp | ErrorKind::DisplayVersion
             ) =>
         {
-            report::write(stdout, &error.render().to_string())
+            report::write(stdout, &error.render().to_string()).map(|()| Status::Success)
         }
         Err(error) => Err(Error::Usage(escaped_diagnostic(error, &args))),
         Ok(matches) => dispatch(&matches, current_dir, interview_streams, stdout),
@@ -212,7 +217,7 @@ fn dispatch(
     current_dir: io::Result<PathBuf>,
     interview_streams: &mut dyn FnMut() -> Result<Streams, Error>,
     stdout: &mut dyn Write,
-) -> Result<(), Error> {
+) -> Result<Status, Error> {
     let root = || {
         current_dir.map_err(|source| Error::Io {
             action: "read",
@@ -246,13 +251,23 @@ fn dispatch(
             } else {
                 project::init(&root()?, &options, stdout)
             }
+            .map(|()| Status::Success)
         }
-        Some(("project", arguments)) => project::show(&root()?, arguments.get_flag("json"), stdout),
+        Some(("project", arguments)) => {
+            project::show(&root()?, arguments.get_flag("json"), stdout).map(|()| Status::Success)
+        }
+        Some(("doctor", arguments)) => {
+            // A closed output wins over the checks (005-DR-03).
+            match project::doctor(&root()?, arguments.get_flag("json"), stdout)? {
+                project::Outcome::Problems => Ok(Status::Negative),
+                project::Outcome::Healthy | project::Outcome::Closed => Ok(Status::Success),
+            }
+        }
         Some(("config", arguments)) => {
             // The arguments are checked before the current directory is read
             // (002-CMD-09).
             let change = change(arguments)?;
-            project::config(&root()?, &change, stdout)
+            project::config(&root()?, &change, stdout).map(|()| Status::Success)
         }
         // Unreachable: `arg_required_else_help` rejects an invocation without
         // a command, and clap rejects unknown ones. It stays a usage error so
@@ -452,6 +467,51 @@ mod tests {
                 "the parser refuses {line}"
             );
         }
+    }
+
+    #[test]
+    fn dr_01_doctor_is_parsed() {
+        for args in [
+            &["vegapunk", "doctor"][..],
+            &["vegapunk", "doctor", "--json"],
+        ] {
+            let matches = command().try_get_matches_from(args).unwrap();
+            assert!(matches.subcommand_matches("doctor").is_some(), "{args:?}");
+        }
+        assert!(
+            command()
+                .try_get_matches_from(["vegapunk", "doctor", "--fix"])
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn dr_03_problems_exit_with_1() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let doctor = |out: &mut Vec<u8>, err: &mut Vec<u8>| {
+            run(
+                ["vegapunk", "doctor"],
+                Ok(dir.path().to_path_buf()),
+                &mut no_streams,
+                out,
+                err,
+            )
+        };
+        // No manifest: a problem.
+        assert_eq!(doctor(&mut out, &mut err), Status::Negative);
+        assert!(err.is_empty());
+        fs_project(dir.path());
+        let status = run(
+            ["vegapunk", "init"],
+            Ok(dir.path().to_path_buf()),
+            &mut no_streams,
+            &mut out,
+            &mut err,
+        );
+        assert_eq!(status, Status::Success);
+        // Warnings only: no CI, README, and so on.
+        assert_eq!(doctor(&mut out, &mut err), Status::Success);
     }
 
     #[test]

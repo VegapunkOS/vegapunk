@@ -501,7 +501,11 @@ proptest! {
     #[test]
     fn rob_01_rob_03_cli_05_arbitrary_arguments(args in prop::collection::vec(argument(), 0..6)) {
         // Commands have side effects or need a manifest; Spec 001's tests cover them.
-        prop_assume!(!args.iter().any(|arg| arg == "init" || arg == "project"));
+        prop_assume!(
+            !args
+                .iter()
+                .any(|arg| arg == "init" || arg == "project" || arg == "doctor")
+        );
         let workdir = tempfile::tempdir().expect("a temporary directory");
         let output = vegapunk()
             .args(&args)

@@ -8,6 +8,7 @@ This document describes the behavior of the `vegapunk` binary as it is implement
 |---|---|
 | `vegapunk init` | Makes the current directory a Vegapunk project: creates `.vegapunk/project.toml` and prints the project report. |
 | `vegapunk project` | Shows the project in the current directory: its manifest and what Vegapunk detects. Changes nothing. |
+| `vegapunk doctor` | Checks whether Vegapunk can work with the project, and what is worth looking at. Changes nothing. Exit code 1 when a check is a problem. |
 | `vegapunk config` | Changes one decision in the manifest: the layout, or an excluded directory. |
 
 Every command works in the current directory only. None looks for a project in parent directories. The manifest and the detection rules are described in [docs/project.md](project.md).
@@ -274,7 +275,7 @@ Decided in [ADR-003](adr/003-exit-code-contract.md). Defined in one place in the
 | Code | Name | Meaning | Emitted today |
 |---|---|---|---|
 | 0 | Success | The command did what was asked. | Yes |
-| 1 | Negative outcome | The command ran correctly but its result is negative, for example a check failed. | No, reserved |
+| 1 | Negative outcome | The command ran correctly but its result is negative, for example a check failed. | Yes: `vegapunk doctor`, when a check is a problem |
 | 2 | Usage error | The invocation is invalid. Retrying it unchanged will not help. | Yes: an unknown or invalid argument, an invalid project name given by `--name` or taken from the directory, an invalid excluded directory, a manifest that would be larger than 64 KiB, a layout `init` cannot decide, and, for `init --interactive`, a third invalid answer, input that ends before an answer, and an answer longer than 4,096 bytes. |
 | 3 | Runtime error | Vegapunk could not complete the operation. Retrying may help once the cause is fixed. | Yes: an existing `.vegapunk` during `init`; a missing or invalid manifest, an invalid name inside it included; a `.vegapunk` or manifest of the wrong file type; a current directory that cannot be read or listed; a manifest `config` will not replace, because it is not canonical, has other hard links, or has another owner or group; anything at `.vegapunk/project.toml.tmp`; and failed reads or writes, including those after `config` made its change, which the message reports, and, for `init --interactive`, standard input that cannot be read, questions that cannot be written, and a project directory moved or replaced while it asked. |
 | 101 | Panic | A defect in Vegapunk. Never part of normal operation; please report it. | Must never happen |

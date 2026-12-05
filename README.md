@@ -151,6 +151,7 @@ Usage: vegapunk [COMMAND]
 Commands:
   init     Make the current directory a Vegapunk project
   project  Show the project in the current directory and what Vegapunk detects
+  doctor   Check whether Vegapunk can work with the project, and what to look at
   config   Change a decision recorded in the project's manifest
 
 Options:

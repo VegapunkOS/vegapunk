@@ -15,6 +15,9 @@ use crate::manifest::{self, Invalid, NameProblem};
 pub enum Status {
     /// The command did what was asked. Exit code 0.
     Success,
+    /// The command ran correctly, but its result is negative, as when
+    /// `vegapunk doctor` finds a problem (ADR-003, 005-DR-03). Exit code 1.
+    Negative,
     /// The invocation was invalid; retrying it unchanged will not help. Exit code 2.
     Usage,
     /// Vegapunk could not complete the operation, for example because of an I/O error. Exit code 3.
@@ -27,6 +30,7 @@ impl Status {
     pub const fn code(self) -> u8 {
         match self {
             Self::Success => 0,
+            Self::Negative => 1,
             Self::Usage => 2,
             Self::Runtime => 3,
         }
@@ -340,6 +344,7 @@ mod tests {
     #[test]
     fn cli_05_status_codes_match_the_documented_contract() {
         assert_eq!(Status::Success.code(), 0);
+        assert_eq!(Status::Negative.code(), 1);
         assert_eq!(Status::Usage.code(), 2);
         assert_eq!(Status::Runtime.code(), 3);
     }

@@ -512,6 +512,7 @@ fn doc_08_cli_doc_lists_the_exit_codes_the_code_defines() {
     let cli = read("docs/cli.md");
     for status in [
         vegapunk::Status::Success,
+        vegapunk::Status::Negative,
         vegapunk::Status::Usage,
         vegapunk::Status::Runtime,
     ] {
