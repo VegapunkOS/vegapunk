@@ -70,3 +70,4 @@ High, medium, or low, with the evidence behind it and the conditions that would 
 | [004](004-project-manifest.md) | A schema-versioned TOML manifest records a project's decisions, and only its decisions | Accepted |
 | [005](005-manifest-updates.md) | Vegapunk changes a manifest only through an explicit command, and only when the file is canonical | Accepted |
 | [006](006-discovery-reads-names.md) | Discovery learns from names, reads only named files, and never runs anything | Proposed |
+| [007](007-questions-only-when-asked.md) | Vegapunk asks questions only when asked to, and an interview ends as its equivalent command | Proposed |
