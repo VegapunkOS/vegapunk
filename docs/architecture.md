@@ -55,7 +55,7 @@ The modules follow a logical ports-and-adapters split inside one package (R10): 
 
 ## 2. Architecture decisions
 
-These decisions shape the architecture. ADR-001 to ADR-004 are accepted; ADR-005 is proposed. Under the [ADR lifecycle](adr/README.md#lifecycle), a later proposed ADR may be relied on only by the specification that introduces it, until it is accepted.
+These decisions shape the architecture. ADR-001 to ADR-005 are accepted. Under the [ADR lifecycle](adr/README.md#lifecycle), a later proposed ADR may be relied on only by the specification that introduces it, until it is accepted.
 
 | Decision | Status | Summary |
 |---|---|---|
@@ -63,7 +63,7 @@ These decisions shape the architecture. ADR-001 to ADR-004 are accepted; ADR-005
 | [ADR-002](adr/002-extensions-as-external-processes.md) | Accepted | Checks, trackers, agents, and other integrations run as external processes that speak versioned protocols. There is no provider-specific code in the core. |
 | [ADR-003](adr/003-exit-code-contract.md) | Accepted | Exit codes separate negative outcomes (1), usage errors (2), and runtime errors (3). Introduced and implemented by Spec 000. |
 | [ADR-004](adr/004-project-manifest.md) | Accepted | `.vegapunk/project.toml`, a schema-versioned TOML manifest, records a project's decisions and only its decisions. Introduced and implemented by Spec 001. |
-| [ADR-005](adr/005-manifest-updates.md) | Proposed | Vegapunk changes a manifest only through an explicit command, and only when the file is canonical. Introduced and implemented by Spec 002; amends ADR-004 rule 6 for schemas not yet released. |
+| [ADR-005](adr/005-manifest-updates.md) | Accepted | Vegapunk changes a manifest only through an explicit command, and only when the file is canonical. Introduced and implemented by Spec 002; amends ADR-004 rule 6 for schemas not yet released. |
 
 Decisions not yet made. Each will be settled by the increment that first needs it:
 

@@ -1,8 +1,8 @@
 # ADR-005: Vegapunk changes a manifest only through an explicit command, and only when the file is canonical
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-04
-- **Deciders:** Vegapunk maintainers (decided by Claude under the maintainer's delegation; ratified when merged)
+- **Deciders:** Vegapunk maintainers (decided by Claude under the maintainer's delegation; accepted by the maintainer on 2026-12-05, when they authorized merging pull request #3)
 - **Related:** [Spec 002](../../specs/002-project-configuration/spec.md), [ADR-004](004-project-manifest.md) rules 6 and 7, [ADR-001](001-deterministic-core.md) rule 5
 - **Amends:** [ADR-004](004-project-manifest.md) rule 6, for schemas not yet released (rule 7 below)
 

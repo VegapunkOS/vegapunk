@@ -107,10 +107,10 @@ Every command exited with 0, the manifest returned to its committed bytes, and `
 | AC-012 | `cfg_04_size_boundary`, `cfg_04_init_size_boundary`, `cfg_04_config_size_boundary`: 65,536 bytes written and read back; one byte more refused with exit 2 and nothing written | Pass |
 | AC-013 | `cmd_05_mode_is_kept` (under `umask 022`), `cmd_05_keeps_the_permission_bits` | Pass |
 | AC-014 | `cmd_06_hard_link_and_group_change_are_refused`; its group half ran on macOS | Pass |
-| AC-015 | `cmd_08_failed_directory_sync` (then the same command reports no change), `cmd_08_failing_writer_after_the_change`, and on Linux `cmd_08_full_stdout_keeps_the_change` | Pass on macOS; the Linux test runs in CI |
+| AC-015 | `cmd_08_failed_directory_sync` (then the same command reports no change), `cmd_08_failing_writer_after_the_change`, and on Linux `cmd_08_full_stdout_keeps_the_change` | Pass; the Linux test passed in CI (section 8) |
 | AC-016 | `cmd_08_failure_before_rename` and `cmd_08_failure_before_the_temporary_file_creates_nothing` (the temporary file cannot be created); `cmd_08_failed_write_removes_the_temporary_file` (it is created, the write fails, and it is removed), added after round 1 of the code review | Pass |
 | AC-017 | `s002_prj_02_project_advice`, which then follows the advice | Pass |
-| AC-018 | Sections 5 and 6 | See below |
+| AC-018 | Sections 5 to 8 | Pass |
 
 `cmd_02_invalid_paths_are_usage_errors` was added at close-out, after the behavior: it passed on its first run, so it is a regression test for AC-003, not a test that drove the code.
 
@@ -181,3 +181,11 @@ No new defect in the production code under the no-concurrent-changes assumption.
 | 2 | Minor | AC-016's evidence cited only tests that fail before the temporary file exists, and section 5's test counts were stale. | Fixed in section 4 (AC-016) and section 5 (the counts at close-out). |
 
 **These fixes were written by the author and have not been re-verified by the reviewer.** Plan D-12 of spec 001 allows two rounds; round 2 found no blocker or major issue, so there is no round 3.
+
+## 8. CI and acceptance
+
+**CI.** Run [47507297766](https://github.com/VegapunkOS/vegapunk/actions/runs/47507297766) on commit `c5063a9`, the head of pull request #3, passed on `ubuntu-latest` and `macos-latest`, including the smoke step. On Linux, `cmd_08_full_stdout_keeps_the_change` ran for the first time and passed (319 tests on Linux). With that, AC-015 and AC-018 pass, and every acceptance criterion of spec 002 has its evidence.
+
+**ADR-005.** The maintainer accepted ADR-005, and with it the amendment of ADR-004 rule 6, on 2026-12-05 by authorizing the merge of pull request #3.
+
+The changes that record this section, the merge of `main`, and the README update run in the CI of pull request #3 before it is merged.

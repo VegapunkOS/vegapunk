@@ -12,9 +12,9 @@ Each goal produces one specification under `specs/`. Spec numbers start at 000, 
 
 | Goal | Spec | Increment | Status |
 |---|---|---|---|
-| 001 | [000](../specs/000-foundation/spec.md) | Foundation | Done; awaiting merge ([#1](https://github.com/VegapunkOS/vegapunk/pull/1)) |
-| 002 | [001](../specs/001-project-manifest/spec.md) | Project Manifest, with technology and layout detection | Done; awaiting merge ([#2](https://github.com/VegapunkOS/vegapunk/pull/2)) |
-| 003 | [002](../specs/002-project-configuration/spec.md) | Project Configuration: excluded directories and `vegapunk config` | Implemented; in review |
+| 001 | [000](../specs/000-foundation/spec.md) | Foundation | Done ([#1](https://github.com/VegapunkOS/vegapunk/pull/1)) |
+| 002 | [001](../specs/001-project-manifest/spec.md) | Project Manifest, with technology and layout detection | Done ([#2](https://github.com/VegapunkOS/vegapunk/pull/2)) |
+| 003 | [002](../specs/002-project-configuration/spec.md) | Project Configuration: excluded directories and `vegapunk config` | Done ([#3](https://github.com/VegapunkOS/vegapunk/pull/3)) |
 | 004 | 003 | Repository Discovery | Planned |
 | 005 | 004 | Adaptive Project Inception | Planned |
 | 006 | 005 | Project Doctor | Planned |

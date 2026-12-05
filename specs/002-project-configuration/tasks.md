@@ -172,7 +172,7 @@ pub fn is_canonical(bytes: &[u8], manifest: &Manifest) -> bool;
 
 ### Task 8 · PC-008 · Close-out
 
-- **Status:** In progress. Dogfooding, traceability, mutation testing, coverage, and both code-review rounds are done and recorded (review sections 3 to 7). Pushing, the pull request, and CI wait for the maintainer's authorization; ratifying ADR-005 is the maintainer's.
+- **Status:** Done. Dogfooding, traceability, mutation testing, coverage, and both code-review rounds are recorded in review sections 3 to 7, and CI in section 8. The maintainer authorized the push and pull request [#3](https://github.com/VegapunkOS/vegapunk/pull/3) on 2026-12-05, then accepted ADR-005 by authorizing the merge.
 - **Depends on:** PC-007
 - **Size:** M
 - **Covers:** AC-018; the definition of done

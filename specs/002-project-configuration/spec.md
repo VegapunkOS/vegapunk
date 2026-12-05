@@ -7,7 +7,7 @@
 | Goal | Goal 003 — Project Configuration |
 | Target release | Part of v0.1 (Project Foundation; see the [roadmap](../../docs/roadmap.md#3-releases)) |
 | Depends on | [Spec 001](../001-project-manifest/spec.md); [ADR-004](../../docs/adr/004-project-manifest.md) |
-| Decisions | [ADR-005](../../docs/adr/005-manifest-updates.md) (proposed, introduced by this spec) |
+| Decisions | [ADR-005](../../docs/adr/005-manifest-updates.md) (introduced by this spec; accepted 2026-12-05) |
 | Plan | [plan.md](plan.md) |
 | Tasks | [tasks.md](tasks.md) |
 

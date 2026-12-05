@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Done (2026-12-04); awaiting merge of [PR #1](https://github.com/VegapunkOS/vegapunk/pull/1). See [review.md](review.md). |
+| Status | Done (2026-12-04); merged in [PR #1](https://github.com/VegapunkOS/vegapunk/pull/1) on 2026-12-05. See [review.md](review.md). |
 | Phase | 00 — Foundation |
 | Goal | Goal 001 — Foundation |
 | Target release | Part of v0.1 (Project Foundation, specs 000–005; see the [roadmap](../../docs/roadmap.md#3-releases)) |
