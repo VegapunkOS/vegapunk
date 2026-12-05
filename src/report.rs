@@ -1529,14 +1529,14 @@ mod tests {
     fn sug_02_message_lists_the_suggestions() {
         let detection = detect(&[
             "examples/demo/package.json",
-            "vendor/x/Cargo.toml",
+            "third_party/x/Cargo.toml",
             "web/package.json",
         ]);
         let message = undecided(&detection, None, &[], false);
         assert!(
             message.ends_with(
                 "\x20 vegapunk init --exclude <directory>\n\
-                 By their names, these may be examples or test fixtures: examples/demo, vendor/x\n\
+                 By their names, these may be examples or test fixtures: examples/demo, third_party/x\n\
                  Or answer one question at a time:\n\
                  \x20 vegapunk init --interactive\n"
             ),

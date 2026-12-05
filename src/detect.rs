@@ -525,8 +525,9 @@ pub fn analyze(listing: &Listing) -> Detection {
 }
 
 /// Directory names that suggest an example, a test fixture, or vendored code,
-/// in lowercase and sorted (004-SUG-01). `docs/project.md` lists them.
-pub const SUGGESTED_NAMES: [&str; 15] = [
+/// in lowercase and sorted (004-SUG-01). Names detection never enters, such
+/// as `vendor`, are left out. `docs/project.md` lists them.
+pub const SUGGESTED_NAMES: [&str; 14] = [
     "__fixtures__",
     "__tests__",
     "demo",
@@ -541,7 +542,6 @@ pub const SUGGESTED_NAMES: [&str; 15] = [
     "testdata",
     "tests",
     "third_party",
-    "vendor",
 ];
 
 /// The excludable directories: every component directory other than `.`
@@ -625,6 +625,7 @@ mod tests {
             b"examples-extra",
             b"packages/demo",
             b"src",
+            b"third_party/lib",
             b"vendor/lib",
             b"web/__TESTS__/unit",
             b"x/test",
@@ -635,7 +636,7 @@ mod tests {
             [
                 "Tests/Fixtures/app",
                 "packages/demo",
-                "vendor/lib",
+                "third_party/lib",
                 "web/__TESTS__/unit",
                 "x/test"
             ]
@@ -677,6 +678,10 @@ mod tests {
                 .iter()
                 .all(|name| name.bytes().all(|byte| !byte.is_ascii_uppercase()))
         );
+        // A directory detection never enters is never a component.
+        for name in SUGGESTED_NAMES {
+            assert!(!crate::files::SKIPPED.contains(&name.as_bytes()), "{name}");
+        }
     }
 
     fn gap(kind: GapKind, at: &str) -> Gap {

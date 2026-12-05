@@ -64,7 +64,7 @@ Step 6 repeats the checks of step 1 and walks once more. That is the price of th
 
 ### D-04 · Excludable and suggested directories
 
-`detect.rs` holds `pub const SUGGESTED_NAMES: [&str; 15]`, sorted and lowercase, and two functions over `Detection::components`:
+`detect.rs` holds `pub const SUGGESTED_NAMES: [&str; 14]`, sorted and lowercase, with no name that detection skips, and two functions over `Detection::components`:
 
 - `pub fn excludable(components: &[Component]) -> Vec<&str>`: every component path other than `.` that is valid UTF-8 and passes `manifest::validate_exclude`, in the order of the components.
 - `pub fn suggested(components: &[Component]) -> Vec<&str>`: the excludable paths with a `/`-separated component equal to one of the names under `eq_ignore_ascii_case`.
@@ -106,7 +106,7 @@ The `Suggested by their names:` line lists the numbers separated by spaces and i
 
 | Variant | Message | Status |
 |---|---|---|
-| `InputEnded(Topic)` | `error: standard input ended before the project name was answered` | 2 |
+| `InputEnded(Topic)` | `error: standard input ended with no answer for the project name` | 2 |
 | `NoValidAnswer(Topic)` | `error: no valid answer for the layout after 3 attempts` | 2 |
 | `AnswerTooLong` | `error: an answer is longer than 4,096 bytes` | 2 |
 

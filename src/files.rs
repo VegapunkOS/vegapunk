@@ -390,7 +390,7 @@ pub const LIMITS: Limits = Limits {
 pub const HEAD_BYTES: usize = 1024;
 
 /// Directories that are never entered, besides hidden ones (001-DET-01).
-const SKIPPED: &[&[u8]] = &[
+pub(crate) const SKIPPED: &[&[u8]] = &[
     b"node_modules",
     b"target",
     b"vendor",

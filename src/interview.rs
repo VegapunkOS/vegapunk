@@ -426,7 +426,7 @@ mod tests {
         for (error, message) in [
             (
                 Error::InputEnded(Topic::Name),
-                "error: standard input ended before the project name was answered\n",
+                "error: standard input ended with no answer for the project name\n",
             ),
             (
                 Error::NoValidAnswer(Topic::Exclusions),

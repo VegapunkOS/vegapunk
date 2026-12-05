@@ -54,7 +54,7 @@ AI-001, AI-002, and AI-005 can run in parallel.
 - **Covers:** 004-SUG-01, 004-SUG-02, and the shown parts of 004-INT-04, 004-INT-05, and 004-INT-07 (D-04, D-05)
 - **Deliverables:** `src/detect.rs`, `src/report.rs`; `docs/cli.md`'s undecided message and any README transcript of it.
 
-**Interfaces (produces):** `detect::SUGGESTED_NAMES: [&str; 15]`; `detect::excludable(&[Component]) -> Vec<&str>`; `detect::suggested(&[Component]) -> Vec<&str>`; `report::explanation(&Detection, numbered: bool) -> String`; `report::equivalent(Option<Layout>, &str, &[String], bool) -> String`.
+**Interfaces (produces):** `detect::SUGGESTED_NAMES: [&str; 14]`; `detect::excludable(&[Component]) -> Vec<&str>`; `detect::suggested(&[Component]) -> Vec<&str>`; `report::explanation(&Detection, numbered: bool) -> String`; `report::equivalent(Option<Layout>, &str, &[String], bool) -> String`.
 
 - [ ] **Step 1: Write the failing tests:** `sug_01_suggested_by_path_component` (AC-008's tree; case ignored for ASCII only; `.` never); `int_04_excludable_directories` (control and bidirectional characters, invalid UTF-8, 256 characters: not excludable); `sug_02_message_lists_the_suggestions`; `sug_02_message_ends_with_interactive` (every undecided reason, with `--name`, `--exclude`, and `--json` repeated; AC-013); `int_04_numbered_explanation` (numbers before each excludable directory only); `int_04_numbers_are_right_aligned` (ten directories); `int_07_equivalent_command` (with and without a layout, exclusions, `--json`, a name with `'`).
 - [ ] **Step 2: Run** `cargo test --locked --lib`: failures.

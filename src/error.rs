@@ -260,7 +260,7 @@ impl fmt::Display for Error {
             } => writeln!(f, "error: {path} is {found}, not {expected}"),
             Self::InputEnded(topic) => writeln!(
                 f,
-                "error: standard input ended before {} was answered",
+                "error: standard input ended with no answer for {}",
                 topic.describe()
             ),
             Self::NoValidAnswer(topic) => writeln!(
