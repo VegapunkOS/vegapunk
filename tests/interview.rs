@@ -712,11 +712,46 @@ fn int_04_incomplete_detection() {
     assert!(manifest.contains("exclude = [\"api\"]"), "{manifest}");
 }
 
+/// Waits for a child that needs no more input, killing it after the limit.
+fn wait_status(mut child: Child) -> ExitStatus {
+    let start = Instant::now();
+    loop {
+        if let Some(status) = child.try_wait().expect("waitable") {
+            return status;
+        }
+        if start.elapsed() > LIMIT {
+            child.kill().expect("killable");
+            let _ = child.wait();
+            return ExitStatus::default();
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// Runs `init --interactive` in `dir` through `/bin/sh` with `redirect`, the
+/// answers of AC-001 on standard input when it is open.
+fn interactive_with(dir: &Path, redirect: &str) -> ExitStatus {
+    let mut child = Command::new("/bin/sh")
+        .arg("-c")
+        .arg(format!("exec \"$0\" init --interactive {redirect}"))
+        .arg(env!("CARGO_BIN_EXE_vegapunk"))
+        .env_clear()
+        .current_dir(dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("a shell");
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(b"\n2\nmonorepo\n");
+    }
+    wait_status(child)
+}
+
 #[test]
 fn int_06_failed_question_write() {
+    // A pipe nobody reads: every write to it fails.
     let (_parent, dir) = m();
-    // A pipe nobody reads: every write to it fails. (A closed standard error
-    // cannot be used: the standard library discards writes to it silently.)
     let (reader, writer) = std::io::pipe().expect("a pipe");
     drop(reader);
     let mut child = vegapunk_in(&dir)
@@ -729,16 +764,100 @@ fn int_06_failed_question_write() {
     let mut stdin = child.stdin.take().expect("a stdin pipe");
     let _ = stdin.write_all(b"\n2\nmonorepo\n");
     drop(stdin);
-    let start = Instant::now();
-    let status = loop {
-        if let Some(status) = child.try_wait().expect("waitable") {
-            break status;
-        }
-        assert!(start.elapsed() < LIMIT, "init did not end");
-        std::thread::sleep(Duration::from_millis(10));
-    };
-    assert_eq!(code(status), Some(3));
+    assert_eq!(code(wait_status(child)), Some(3));
     assert_nothing_created(&dir);
+
+    // Standard error opened read-only: the standard library would discard
+    // those writes silently, but no question may go unseen. (A closed one is
+    // reopened on /dev/null by the Rust runtime, as `2>/dev/null` would be.)
+    let (_parent, dir) = m();
+    assert_eq!(code(interactive_with(&dir, "2</dev/null")), Some(3));
+    assert_nothing_created(&dir);
+}
+
+#[test]
+fn int_06_unreadable_standard_input() {
+    // Opened write-only: a read failure, exit 3.
+    let (_parent, dir) = m();
+    let file = dir.join("answers");
+    fs::write(&file, "\n2\nmonorepo\n").expect("a file");
+    let output = vegapunk_in(&dir)
+        .args(["init", "--interactive"])
+        .stdin(Stdio::from(
+            fs::OpenOptions::new()
+                .write(true)
+                .open(&file)
+                .expect("opened"),
+        ))
+        .output()
+        .expect("the binary should run");
+    assert_eq!(code(output.status), Some(3));
+    assert!(
+        text(&output.stderr).contains("error: could not read standard input: "),
+        "{}",
+        text(&output.stderr)
+    );
+    assert_nothing_created(&dir);
+
+    // Closed: ended input, exit 2.
+    let (_parent, dir) = m();
+    assert_eq!(code(interactive_with(&dir, "<&-")), Some(2));
+    assert_nothing_created(&dir);
+}
+
+#[test]
+fn int_07_moved_directory_is_refused() {
+    let (parent, dir) = named_dir("tool-dir");
+    tree(&dir, &[("Cargo.toml", "[package]\n")]);
+    let mut running = Running::start(&dir, &["init", "--interactive"]);
+    running.wait_for("Project name [tool-dir]: ");
+    let moved = parent.path().join("moved");
+    fs::rename(&dir, &moved).expect("renamed");
+    tree(&dir, &[("package.json", "{}")]);
+    running.write(b"\n");
+    running.close();
+    let (output, timed_out) = running.finish();
+    assert!(!timed_out);
+    assert_eq!(code(output.status), Some(3));
+    assert!(
+        text(&output.stderr).ends_with(
+            "error: the project directory was moved or replaced while init was asking, \
+             so init created nothing\n"
+        ),
+        "{}",
+        text(&output.stderr)
+    );
+    assert_nothing_created(&dir);
+    assert_nothing_created(&moved);
+}
+
+#[test]
+fn int_07_failed_walk_after_exclusions_ends_as_the_command() {
+    if !permissions_apply() {
+        return;
+    }
+    let (_parent, dir) = m();
+    let mut running = Running::start(&dir, &["init", "--interactive"]);
+    running.wait_for("Project name [shop]: ");
+    running.write(b"\n");
+    running.wait_for("nothing for none: ");
+    fs::create_dir(dir.join(".vegapunk")).expect("a directory");
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o300)).expect("chmod");
+    running.write(b"1\n");
+    running.close();
+    let (output, timed_out) = running.finish();
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).expect("chmod back");
+    assert!(!timed_out);
+    assert_eq!(code(output.status), Some(3));
+    assert!(
+        text(&output.stderr).ends_with(
+            "Same as: vegapunk init --name='shop' --exclude='api'\n\
+             error: .vegapunk already exists, so init changed nothing\n\
+             If an earlier vegapunk init was interrupted, remove .vegapunk and run it again.\n"
+        ),
+        "{}",
+        text(&output.stderr)
+    );
 }
 
 #[test]

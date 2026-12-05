@@ -120,6 +120,9 @@ pub fn init_interactive(
     }))?;
     files::ensure_absent(root)?;
     let mut detection = detect::analyze(&files::walk(root, &files::LIMITS, &exclude)?);
+    // After the walk, which reports a directory that cannot be listed as
+    // `init` does (004-INT-02).
+    let identity = files::identity(root)?;
 
     // The name (004-INT-03).
     let name = match given {
@@ -179,7 +182,15 @@ pub fn init_interactive(
             );
             exclude.sort_unstable();
             exclude.dedup();
-            detection = detect::analyze(&files::walk(root, &files::LIMITS, &exclude)?);
+            match files::walk(root, &files::LIMITS, &exclude) {
+                Ok(listing) => detection = detect::analyze(&listing),
+                // The equivalent command's checks decide the error (004-INT-07).
+                Err(_) => {
+                    return finish(
+                        root, options, stdout, questions, &name, None, exclude, identity,
+                    );
+                }
+            }
         }
     }
 
@@ -201,11 +212,39 @@ pub fn init_interactive(
         )?);
     }
 
-    // The equivalent command (004-INT-07).
+    finish(
+        root, options, stdout, questions, &name, layout, exclude, identity,
+    )
+}
+
+/// The end of the interview: checks the size of the manifest and that the
+/// project directory is still the one it started in, shows the equivalent
+/// command, and runs it (004-INT-07).
+#[allow(clippy::too_many_arguments)]
+fn finish(
+    root: &Path,
+    options: &InitOptions,
+    stdout: &mut dyn Write,
+    questions: &mut Interview,
+    name: &str,
+    layout: Option<Layout>,
+    exclude: Vec<String>,
+    identity: files::Identity,
+) -> Result<(), Error> {
+    // A printed command always has a manifest Vegapunk can write, which also
+    // keeps it short enough to run.
+    within_limit(manifest::render(&Manifest {
+        name: name.to_owned(),
+        layout,
+        exclude: exclude.clone(),
+    }))?;
+    if files::identity(root).ok() != Some(identity) {
+        return Err(Error::Moved);
+    }
     if questions.asked() {
         questions.show(&format!(
             "Same as: {}\n",
-            report::equivalent(layout, &name, &exclude, options.json)
+            report::equivalent(layout, name, &exclude, options.json)
         ))?;
     }
     init(
@@ -628,6 +667,31 @@ mod tests {
         );
         let manifest = fs::read_to_string(root.join(".vegapunk/project.toml")).unwrap();
         assert!(manifest.contains("name = \"acme\""), "{manifest}");
+    }
+
+    #[test]
+    fn int_07_size_is_checked_before_same_as() {
+        let dir = tempfile::tempdir().unwrap();
+        project(dir.path());
+        let long = |index: usize| format!("{index:03}{}", "y".repeat(247));
+        for index in 0..3 {
+            let component = dir.path().join(long(index));
+            fs::create_dir(&component).unwrap();
+            fs::write(component.join("package.json"), "{}").unwrap();
+        }
+        // Given exclusions that nearly fill the manifest, and match nothing.
+        let options = InitOptions {
+            name: Some("acme".into()),
+            exclude: (0..262)
+                .map(|index| format!("x{index:03}{}", "z".repeat(240)).into())
+                .collect(),
+            interactive: true,
+            ..InitOptions::default()
+        };
+        let (result, shown, _) = interactive(dir.path(), &options, b"1 2 3\nsingle\n");
+        assert!(matches!(result, Err(Error::TooLarge { .. })), "{result:?}");
+        assert!(!shown.contains("Same as:"), "{shown}");
+        assert_eq!(entries(dir.path()).len(), 4);
     }
 
     #[test]

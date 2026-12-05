@@ -125,6 +125,71 @@ pub fn ensure_absent(root: &Path) -> Result<(), Error> {
     }
 }
 
+/// Which directory a path names: its device and inode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Identity {
+    device: u64,
+    inode: u64,
+}
+
+/// The identity of the directory at `root`, so that a later step can tell
+/// whether it was moved or replaced (004-INT-07).
+///
+/// # Errors
+///
+/// [`Error::Io`] if it cannot be read.
+pub fn identity(root: &Path) -> Result<Identity, Error> {
+    fs::metadata(root)
+        .map(|metadata| Identity {
+            device: metadata.dev(),
+            inode: metadata.ino(),
+        })
+        .map_err(|source| Error::Io {
+            action: "read",
+            path: "the project directory".to_owned(),
+            source,
+        })
+}
+
+/// Standard input, through a duplicate of its descriptor. The standard
+/// library reads a descriptor that is not open for reading as ended input;
+/// this reports the failure (004-INT-06). A closed standard input is ended
+/// input.
+#[must_use]
+pub fn standard_input() -> Box<dyn std::io::BufRead> {
+    use std::os::fd::AsFd;
+    match std::io::stdin().as_fd().try_clone_to_owned() {
+        Ok(descriptor) => Box::new(std::io::BufReader::new(fs::File::from(descriptor))),
+        Err(_) => Box::new(std::io::empty()),
+    }
+}
+
+/// Standard error, through a duplicate of its descriptor. The standard
+/// library discards writes to a descriptor that is closed or not open for
+/// writing; this reports them, so that no question goes unseen (004-INT-06,
+/// ADR-007 rule 2).
+#[must_use]
+pub fn standard_error() -> Box<dyn Write> {
+    use std::os::fd::AsFd;
+    match std::io::stderr().as_fd().try_clone_to_owned() {
+        Ok(descriptor) => Box::new(fs::File::from(descriptor)),
+        Err(error) => Box::new(Closed(error.kind())),
+    }
+}
+
+/// A stream that was closed when Vegapunk started: every write fails.
+struct Closed(std::io::ErrorKind);
+
+impl Write for Closed {
+    fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+        Err(self.0.into())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Err(self.0.into())
+    }
+}
+
 /// What `init` created, so that it can be removed if a later step fails.
 #[must_use = "a created manifest must be kept or undone"]
 #[derive(Debug)]

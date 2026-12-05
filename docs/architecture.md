@@ -31,7 +31,7 @@ The modules follow a logical ports-and-adapters split inside one package (R10): 
 
 | File | Layer | Responsibility |
 |---|---|---|
-| `src/main.rs` | Boundary | Passes the arguments, the current directory, standard input, standard output, and standard error to `cli::run`, and converts the returned `Status` into an exit code. Contains no logic. |
+| `src/main.rs` | Boundary | Passes the arguments, the current directory, standard input and standard error (as `files` opens them), and standard output to `cli::run`, and converts the returned `Status` into an exit code. Contains no logic. |
 | `src/cli.rs` | Interface | The command-line definition (clap), dispatch, and escaping of arguments in diagnostics. Writes to the writers it receives, so tests can run it in memory. |
 | `src/project.rs` | Application | `init`, `show`, and `config`: coordinate the manifest, detection, the report, and the filesystem. |
 | `src/manifest.rs` | Domain | The manifest: parsing, validation, rendering, and the changes `config` makes. No I/O. |
@@ -39,7 +39,7 @@ The modules follow a logical ports-and-adapters split inside one package (R10): 
 | `src/discover.rs` | Domain | The discovery markers, the head of `.git/HEAD`, and the repository's findings ([ADR-006](adr/006-discovery-reads-names.md)). No I/O. |
 | `src/interview.rs` | Interface | The interview of `vegapunk init --interactive`: writes questions, reads bounded answers, and parses each one ([ADR-007](adr/007-questions-only-when-asked.md)). Reads and writes only the streams it receives. |
 | `src/report.rs` | Interface | The report as text and JSON, the undecided-layout message, and writing requested output. |
-| `src/files.rs` | Infrastructure | The only module that touches the filesystem: the bounded walk, reading the manifest, creating it, and replacing it safely. |
+| `src/files.rs` | Infrastructure | The only module that touches the filesystem: the bounded walk, reading the manifest, creating it, and replacing it safely. It also opens standard input and standard error through duplicates of their descriptors, so that their failures are reported ([ADR-007](adr/007-questions-only-when-asked.md)). |
 | `src/text.rs` | Interface | Escaping of untrusted text. |
 | `src/error.rs` | Interface | `Error`, the typed error enum, and `Status`, the only definition of exit codes. |
 | `src/lib.rs` | | Library root. Everything except the process boundary is in the library so tests can call it directly. |

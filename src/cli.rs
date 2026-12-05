@@ -401,20 +401,24 @@ mod tests {
             .expect("a one-line description");
         assert!(!description.trim().is_empty());
         assert!(description.chars().count() <= 1024);
-        assert!(
-            front
-                .iter()
-                .all(|line| line.starts_with("name: ") || line.starts_with("description: ")),
-            "{front:?}"
-        );
+        // Exactly the two keys, once each, and a description that plain YAML
+        // reads as one string.
+        assert_eq!(front.len(), 2, "{front:?}");
+        assert!(front.iter().any(|line| line.starts_with("description: ")));
+        assert!(!description.contains(": ") && !description.contains(" #"));
+        assert!(!description.starts_with(['"', '\'', '&', '*', '!', '|', '>', '%', '@', '`']));
 
         let mut fenced = false;
         let mut commands = Vec::new();
         for line in lines.map(str::trim_start) {
             if line.starts_with("```") {
                 fenced = !fenced;
-            } else if fenced && line.starts_with("vegapunk ") {
-                commands.push(line);
+            } else if fenced {
+                // A console prompt does not hide an example from the test.
+                let line = line.strip_prefix("$ ").unwrap_or(line);
+                if line == "vegapunk" || line.starts_with("vegapunk ") {
+                    commands.push(line);
+                }
             }
         }
         assert!(!fenced, "a fenced block is not closed");

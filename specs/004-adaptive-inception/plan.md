@@ -21,7 +21,7 @@ One new module, no new dependency:
 
 ### D-01 · Plumbing
 
-`cli::run(args, current_dir, stdin: &mut dyn BufRead, stdout, stderr)`. `main` passes `std::io::stdin().lock()`. `InitOptions` gains `interactive: bool`. `dispatch` builds an `Interview` over `stdin` and `stderr` only when `--interactive` is given, and calls `project::init_interactive` with it; otherwise it calls `project::init` as before, and nothing touches `stdin`, which keeps 004-INT-01 true by construction. Tests in `cli.rs` pass `&mut &b""[..]`.
+`cli::run(args, current_dir, stdin: &mut dyn BufRead, stdout, stderr)`. `main` passes `files::standard_input()` and `files::standard_error()`: duplicates of the descriptors, through `File`, because the standard library reads a descriptor not open for reading as ended input and discards writes to one not open for writing, which would hide a failure ADR-007 requires to stop the command. `InitOptions` gains `interactive: bool`. `dispatch` builds an `Interview` over `stdin` and `stderr` only when `--interactive` is given, and calls `project::init_interactive` with it; otherwise it calls `project::init` as before, and nothing touches `stdin`, which keeps 004-INT-01 true by construction. Tests in `cli.rs` pass `&mut &b""[..]`.
 
 ### D-02 · Reading answers and writing questions
 
@@ -57,8 +57,8 @@ Parsers, pure and unit-tested:
 2. **Name**, if `--name` was not given: the default is the directory's name when `project_name` accepts it; ask `Topic::Name`.
 3. **Excluded directories**, if `--layout` was not given, the layout is `Ambiguous(_)`, and some component is excludable: show `report::explanation(&detection, true)` and the suggestion line, then ask `Topic::Exclusions`. If the answer chose any directory, merge, sort, and deduplicate the exclusions, then walk and analyze again.
 4. **Layout**, if `--layout` was not given and the layout is `Ambiguous(_)`: show `report::explanation(&detection, false)` unless step 3 was asked and answered with nothing; then ask `Topic::Layout`.
-5. **Same as.** If any question was asked, show `Same as: ` and `report::equivalent(...)`.
-6. **The equivalent command.** Call `init` again without the interview, with the decided options: `--name` from step 2 or as given, `--layout` from step 4 or as given, the exclusions of step 3, and `--json` as given. Its result is the result.
+5. **Same as.** If any question was asked, `finish` shows `Same as: ` and `report::equivalent(...)` after its checks.
+6. **The equivalent command,** in `finish`: check the size of the manifest the decisions give; check that `files::identity(root)`, the device and inode recorded after the first walk, has not changed; then show `Same as:` and call `init` without the interview, with the decided options. Its result is the result. A walk that fails after step 3 goes straight to `finish` with the decisions made so far, so the error is the equivalent command's.
 
 Step 6 repeats the checks of step 1 and walks once more. That is the price of the equivalence ADR-007 promises: whatever the tree became while the person answered, the result is the equivalent command's.
 

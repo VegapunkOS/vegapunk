@@ -124,6 +124,9 @@ pub enum Error {
     NoValidAnswer(Topic),
     /// An answer to the interview is longer than it reads (004-INT-06).
     AnswerTooLong,
+    /// The project directory was moved or replaced during the interview
+    /// (004-INT-07).
+    Moved,
     /// A failure, after which clean-up could not remove everything (001-INI-06).
     LeftBehind {
         /// The failure that started the clean-up.
@@ -157,6 +160,7 @@ impl Error {
             | Self::AfterChange { .. }
             | Self::InvalidManifest(_)
             | Self::WrongFileType { .. }
+            | Self::Moved
             | Self::LeftBehind { .. } => Status::Runtime,
         }
     }
@@ -269,6 +273,10 @@ impl fmt::Display for Error {
                 topic.describe(),
                 crate::interview::ATTEMPTS
             ),
+            Self::Moved => f.write_str(
+                "error: the project directory was moved or replaced while init was asking, \
+                 so init created nothing\n",
+            ),
             Self::AnswerTooLong => writeln!(
                 f,
                 "error: an answer is longer than {} bytes",
@@ -319,7 +327,8 @@ impl std::error::Error for Error {
             | Self::WrongFileType { .. }
             | Self::InputEnded(_)
             | Self::NoValidAnswer(_)
-            | Self::AnswerTooLong => None,
+            | Self::AnswerTooLong
+            | Self::Moved => None,
         }
     }
 }
