@@ -150,7 +150,7 @@ The reviewer reran `scripts/check --offline` (378 tests) and `git diff --check`,
 
 ## 7. Acceptance criteria
 
-"Pass" means the named tests passed in `scripts/check --offline` on macOS arm64 at the close-out commit. Linux-only parts run in CI, which needs the maintainer's authorization to push.
+"Pass" means the named tests passed in `scripts/check --offline` on macOS arm64 at the close-out commit, and in CI on Linux x86_64 and macOS arm64: run 47537957146 of [#4](https://github.com/VegapunkOS/vegapunk/pull/4) passed both jobs at `04e565d`, including the Linux-only part of `rep_03_hostile_names`.
 
 | AC | Evidence | Result |
 |---|---|---|
@@ -165,8 +165,8 @@ The reviewer reran `scripts/check --offline` (378 tests) and `git diff --check`,
 | AC-009 | `det_06_creation_order_does_not_change_the_listing` (findings and both reports), `dis_06_findings_are_sorted` | Pass |
 | AC-010 | `rep_01_nothing_found` (black box and unit) | Pass |
 | AC-011 | `rep_01_shortening_and_documents`, `rep_01_evidence_is_shortened_after_three` | Pass |
-| AC-012 | `rep_03_hostile_names` (the name that is not valid UTF-8 on Linux only), `rep_03_json_escapes_*`, `rep_03_bidirectional_names_are_refused` | Pass on macOS; the Linux part runs in CI |
+| AC-012 | `rep_03_hostile_names` (the name that is not valid UTF-8 on Linux only), `rep_03_json_escapes_*`, `rep_03_bidirectional_names_are_refused` | Pass (the Linux part in CI run 47537957146) |
 | AC-013 | `dis_02_nothing_runs`, with the static ban on starting processes | Pass |
 | AC-014 | `s003_doc_01_marker_tables_match_docs` and the audit in section 2 | Pass |
 | AC-015 | Section 3 | Pass |
-| AC-016 | Sections 4 to 6; CI | Open: CI, after the maintainer authorizes the push |
+| AC-016 | Sections 4 to 6; CI run 47537957146 | Pass |

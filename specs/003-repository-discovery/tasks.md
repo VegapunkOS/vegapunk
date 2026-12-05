@@ -155,7 +155,7 @@ pub const LISTED_HIDDEN: [&str; 7];
 
 ### Task 7 · RD-007 · Close-out
 
-- **Status:** In progress. Dogfooding, traceability, mutation testing, coverage, both code-review rounds, and the acceptance table are recorded (review sections 3 to 7). Pushing, the pull request, and CI wait for the maintainer's authorization; ratifying ADR-006 is the maintainer's.
+- **Status:** Done. Dogfooding, traceability, mutation testing, coverage, both code-review rounds, and the acceptance table are recorded (review sections 3 to 7). The maintainer authorized the push on 2026-12-05; CI run 47537957146 of [#4](https://github.com/VegapunkOS/vegapunk/pull/4) passed on both platforms. Ratifying ADR-006 is the maintainer's, by merging.
 - **Depends on:** RD-006
 - **Size:** M
 - **Covers:** AC-015, AC-016

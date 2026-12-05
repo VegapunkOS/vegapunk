@@ -153,7 +153,7 @@ Built in small increments, each one a specification with its evidence:
 | 001 | Foundation: CLI, quality gates, security baseline, decision records | Done |
 | 002 | Project Manifest, with technology and layout detection | Done |
 | 003 | Project Configuration: excluded directories and `vegapunk config` | Done |
-| 004 | Repository Discovery: version control, CI, tooling, agent instructions, and documents | Implemented; in review |
+| 004 | Repository Discovery: version control, CI, tooling, agent instructions, and documents | In review ([#4](https://github.com/VegapunkOS/vegapunk/pull/4)) |
 | 005–006 | Adaptive Project Inception, Project Doctor | Planned for v0.1 |
 
 Engineering standards, specifications and tasks, agent execution, and independent verification follow. The [roadmap](docs/roadmap.md) has every phase and the open research.
