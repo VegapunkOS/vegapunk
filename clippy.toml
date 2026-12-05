@@ -1,0 +1,19 @@
+# Tests may unwrap and expect: a failing test should stop at the failing line.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+
+# Vegapunk has no network access and starts no processes (docs/security.md).
+# Allowing either is a deliberate decision recorded in an ADR, not a side effect.
+disallowed-types = [
+    { path = "std::net::TcpListener", reason = "No network access until an ADR allows it" },
+    { path = "std::net::TcpStream", reason = "No network access until an ADR allows it" },
+    { path = "std::net::UdpSocket", reason = "No network access until an ADR allows it" },
+    { path = "std::os::unix::net::UnixDatagram", reason = "No sockets until an ADR allows them" },
+    { path = "std::os::unix::net::UnixListener", reason = "No sockets until an ADR allows them" },
+    { path = "std::os::unix::net::UnixStream", reason = "No sockets until an ADR allows them" },
+    { path = "std::process::Command", reason = "No child processes until R07 defines the execution policy" },
+]
+disallowed-methods = [
+    { path = "std::process::abort", reason = "Exit only through `Status` (docs/cli.md)" },
+    { path = "std::net::ToSocketAddrs::to_socket_addrs", reason = "No name resolution until an ADR allows network access" },
+]
