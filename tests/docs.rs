@@ -41,12 +41,16 @@ fn rust_files(dir: &str) -> Vec<String> {
     files
 }
 
+/// The binary's standard output for `args`, run with an empty environment
+/// except `LLVM_PROFILE_FILE`, so that coverage runs write their profiles
+/// where the tool expects them, not in the repository.
 fn vegapunk(args: &[&str]) -> String {
-    let output = Command::new(env!("CARGO_BIN_EXE_vegapunk"))
-        .args(args)
-        .env_clear()
-        .output()
-        .expect("the binary should start");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_vegapunk"));
+    command.args(args).env_clear();
+    if let Some(profile) = std::env::var_os("LLVM_PROFILE_FILE") {
+        command.env("LLVM_PROFILE_FILE", profile);
+    }
+    let output = command.output().expect("the binary should start");
     assert_eq!(output.status.code(), Some(0), "{args:?}");
     String::from_utf8(output.stdout).expect("UTF-8 help")
 }
