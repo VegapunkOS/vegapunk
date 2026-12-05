@@ -21,7 +21,7 @@ One new module, no new dependency:
 
 ### D-01 · Plumbing
 
-`cli::run(args, current_dir, stdin: &mut dyn BufRead, stdout, stderr)`. `main` passes `std::io::stdin().lock()`. `InitOptions` gains `interactive: bool`. `dispatch` builds an `Interview` over `stdin` and `stderr` only when `--interactive` is given, and passes `Option<&mut Interview>` to `project::init`; without it, nothing touches `stdin`, which keeps 004-INT-01 true by construction. Tests in `cli.rs` pass `&mut &b""[..]`.
+`cli::run(args, current_dir, stdin: &mut dyn BufRead, stdout, stderr)`. `main` passes `std::io::stdin().lock()`. `InitOptions` gains `interactive: bool`. `dispatch` builds an `Interview` over `stdin` and `stderr` only when `--interactive` is given, and calls `project::init_interactive` with it; otherwise it calls `project::init` as before, and nothing touches `stdin`, which keeps 004-INT-01 true by construction. Tests in `cli.rs` pass `&mut &b""[..]`.
 
 ### D-02 · Reading answers and writing questions
 
@@ -51,7 +51,7 @@ Parsers, pure and unit-tested:
 
 ### D-03 · The flow of `init`
 
-Without an interview, `init` is unchanged. With one:
+`init` is unchanged. `init_interactive` does this:
 
 1. **Preflight**, as `init` without the interview, stopping at the first failure with the same error: the name from `--name`, if given; each `--exclude`; `within_limit` on the manifest the options give, named by `--name`, else by the directory's name if valid, else `x`; `files::ensure_absent`; `files::walk` and `detect::analyze`.
 2. **Name**, if `--name` was not given: the default is the directory's name when `project_name` accepts it; ask `Topic::Name`.
